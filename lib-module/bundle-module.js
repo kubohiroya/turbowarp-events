@@ -10,3 +10,4 @@ export const bundleModuleMetadata = Object.freeze({
 export function createExtension(scratch, api) {
     return new EventsExtension(scratch, api);
 }
+export { installEvents, EVENTS_PORT } from './event-runtime.js';

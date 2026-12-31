@@ -4,11 +4,18 @@
 
 English | [日本語](README.ja.md)
 
-Send data with symbol events and manage concurrent receivers and subscriptions. This is the development scaffold for [#446](https://github.com/kubohiroya/turbowarp-plus-packages/issues/446). The feature runtime is still planned.
+Send data with symbol events and manage concurrent receivers and subscriptions. This is the development scaffold for [Implementation plan](https://github.com/kubohiroya/turbowarp-events/issues/1). The module now provides the delivery runtime.
 
 ## Current behavior
 
-The **Events API connected?** block checks only whether the host supplied a provider. Loading `dist/turbowarp-events.js` on its own registers one block and returns false when queried. It starts no background work or network connections. The development ID `kubohiroyaevents` and opcode `hasProvider` are provisional.
+`installEvents(runtime)` installs one service per VM. It requires Named Values with `symbols/v1.resolveFor`. Function subscriptions additionally need Named Functions with `function-calls/v1.callResult`. Load either provider first. Missing methods disable only the dependent capabilities.
+
+- Bind `forTarget(target)` to a live execution target supplied by the VM. Never take the caller from project input. Each send snapshots receivers and rechecks permissions and identity before starting work.
+- Register host callbacks with `receive`. Defaults per receiver are one running job, 32 queued and 32 waiting for space. Limits are 64, 1024 and 1024 respectively. Use `send` for admission and `sendAndWait` for completion. Use `context.sender` inside a receiver so nested sends participate in cycle detection.
+- Bind a producer with `bind` and pass only public fields to `tryEmit`. Producers never wait for space. Regular sends preserve object identity while producer notifications use a snapshot.
+- Stopping or replacing the project invalidates target ports. Call `reset()` explicitly if the host has no lifecycle events. Use `dispose()` to remove the service.
+
+The standalone JS still has only the `hasProvider` diagnostic. VM hats, event data and subscription blocks, saved projects and packaged player verification remain to be implemented.
 
 ## Build and test
 
@@ -22,13 +29,22 @@ pnpm check
 
 ## Host integration
 
-After building, use the local package or its `/bundle-module` export. Importing it does not register blocks. The host supplies and owns the [draft EventPort interface](src/api.ts) implementation.
+The host supplies an existing event ID and a live target.
 
 ```ts
-import {createExtension, type EventPort, type ScratchApi} from '@kubohiroya/turbowarp-events';
+import {installEvents, type EventHost, type Target} from '@kubohiroya/turbowarp-events';
 
-export function register(scratch: ScratchApi, api: EventPort) {
-  scratch.extensions.register(createExtension(scratch, api));
+async function example(runtime: EventHost, target: Target, symbolId: string) {
+  const service = installEvents(runtime);
+  try {
+    const port = service.forTarget(target);
+    const event = {symbolId};
+    const listener = port.receive(event, 'example', ({data}) => { console.log(data); });
+    if (!listener.ok) return listener;
+    return await port.sendAndWait(event, {amount: 2});
+  } finally {
+    service.dispose();
+  }
 }
 ```
 

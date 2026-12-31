@@ -7,3 +7,4 @@ export { EventsExtension };
 export declare const bundleModuleMetadata: ExtensionModuleMetadata;
 /** The host owns the provider and registers the extension explicitly. */
 export declare function createExtension(scratch: ScratchApi, api?: EventPort): EventsExtension;
+export { installEvents, EVENTS_PORT, type Events, type TargetEvents } from './event-runtime.js';

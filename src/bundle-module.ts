@@ -17,3 +17,5 @@ export const bundleModuleMetadata: ExtensionModuleMetadata = Object.freeze({
 export function createExtension(scratch: ScratchApi, api?: EventPort): EventsExtension {
   return new EventsExtension(scratch, api);
 }
+
+export {installEvents, EVENTS_PORT, type Events, type TargetEvents} from './event-runtime.js';

@@ -4,11 +4,18 @@
 
 [English](README.md) | 日本語
 
-シンボルを使ったデータ付きイベントの送受信、並行受信、動的購読を扱います。 [#446](https://github.com/kubohiroya/turbowarp-plus-packages/issues/446) の開発用の初期構成です。機能本体は今後実装します。
+シンボルを使ったデータ付きイベントの送受信、並行受信、動的購読を扱います。 [実装計画](https://github.com/kubohiroya/turbowarp-events/issues/1) に沿って、最初にモジュール版の配送処理を提供します。
 
 ## 現在の動作
 
-「イベント API に接続している」は、ホストからこのインスタンスに API の提供元が渡されたかを調べます。単体の `dist/turbowarp-events.js` を読み込むと、このブロックが1個登録され、照会結果は偽になります。通信やバックグラウンド処理は開始しません。開発用 ID `kubohiroyaevents` と opcode `hasProvider` は暫定です。
+`installEvents(runtime)` が VM ごとに1つの配送処理を設置します。Named Values の `symbols/v1.resolveFor` が必要です。関数による購読には Named Functions の `function-calls/v1.callResult` も必要です。読込順は問いません。旧版の提供元では対応しない機能だけが利用不可になります。
+
+- 実行中の個体から `forTarget(target)` を取得します。作品から受け取った文字列で実行個体を選ばないでください。送信先の候補は送信開始時に固定し、受信開始時に範囲と生存を再確認します。
+- `receive` はホスト用の受信登録です。既定で同時に1件、未開始32件、さらに空き待ち32件を保持します。上限はそれぞれ64、1024、1024です。送信は受理まで、送って待つ操作は完了まで待ちます。受信中の再送は循環判定のため必ず `context.sender` を使います。
+- 発生元は `bind` で明示的に結び、`tryEmit` に公開可能なデータだけを渡します。満杯でも待機しません。通常送信は参照を渡し、発生元の通知は送信時の写しを使います。
+- 全停止・作品切替で個体のポートが失効します。ホストに実行通知がなければ `reset()` を明示的に呼びます。終了時は `dispose()` で登録を外します。
+
+単体 JS は接続確認ブロック `hasProvider` のみです。VM の受信ハット、受信データブロック、関数購読ブロック、作品の保存と配布の検証は今後の作業です。
 
 ## ビルドと検証
 
@@ -22,13 +29,22 @@ pnpm check
 
 ## ホストへの接続例
 
-ビルド後のローカルパッケージまたは `/bundle-module` を参照します。インポート時にブロックは登録されません。[EventPort の契約案](src/api.ts) に沿った実装をホスト側から渡し、その寿命もホスト側で管理します。
+利用できるイベントの ID と実行個体をホストから渡す例です。
 
 ```ts
-import {createExtension, type EventPort, type ScratchApi} from '@kubohiroya/turbowarp-events';
+import {installEvents, type EventHost, type Target} from '@kubohiroya/turbowarp-events';
 
-export function register(scratch: ScratchApi, api: EventPort) {
-  scratch.extensions.register(createExtension(scratch, api));
+async function example(runtime: EventHost, target: Target, symbolId: string) {
+  const service = installEvents(runtime);
+  try {
+    const port = service.forTarget(target);
+    const event = {symbolId};
+    const listener = port.receive(event, 'example', ({data}) => { console.log(data); });
+    if (!listener.ok) return listener;
+    return await port.sendAndWait(event, {amount: 2});
+  } finally {
+    service.dispose();
+  }
 }
 ```
 
