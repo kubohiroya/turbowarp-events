@@ -31,7 +31,7 @@ export interface TargetEvents extends EventPort<string> {
 
 export interface Events {
   readonly version: 1;
-  /** Changes when a target port or the entire registry is discarded. */
+  /** Changes when a live port is discarded or the entire registry is reset. */
   readonly registrationEpoch?: number;
   capabilities(): {events: boolean; dynamicSubscription: boolean; targeted: boolean};
   forTarget(target: Target): TargetEvents;
@@ -320,7 +320,8 @@ export function installEvents(host: EventHost): Events {
       dispose() {
         if (ports.get(owner) !== port) return;
         ports.delete(owner);
-        if (!resetting) registrationEpoch++;
+        // Removed clones need no rebinding and must not invalidate surviving hats.
+        if (!resetting && !targets.isRemoved(owner)) registrationEpoch++;
         for (const binding of bindings) if (binding.owner === owner) binding.release();
         for (const entry of owned) remove(entry);
         if (!resetting) for (const queue of outgoing.keys()) queue.cancelFrom(port);

@@ -265,6 +265,9 @@ var TargetIndex = class {
 		const owner = target.sprite && this.originals.get(target.sprite);
 		return owner && this.has(owner) ? owner : void 0;
 	}
+	isRemoved(target) {
+		return this.removed.has(target);
+	}
 	remove(target) {
 		this.removed.add(target);
 		this.positions.delete(target);
@@ -681,7 +684,7 @@ function installEvents(host) {
 			dispose() {
 				if (ports.get(owner) !== port) return;
 				ports.delete(owner);
-				if (!resetting) registrationEpoch++;
+				if (!resetting && !targets.isRemoved(owner)) registrationEpoch++;
 				for (const binding of bindings) if (binding.owner === owner) binding.release();
 				for (const entry of owned) remove(entry);
 				if (!resetting) for (const queue of outgoing.keys()) queue.cancelFrom(port);

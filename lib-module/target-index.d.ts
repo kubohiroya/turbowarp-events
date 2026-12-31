@@ -12,5 +12,6 @@ export declare class TargetIndex {
     private sync;
     has(target: Target): boolean;
     original(target: Target): Target | undefined;
+    isRemoved(target: Target): boolean;
     remove(target: Target): void;
 }

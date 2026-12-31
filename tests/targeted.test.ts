@@ -69,6 +69,16 @@ it('limits a targeted snapshot to the requested Target, symbol and hats at 10, 1
   expect(results).toEqual([results[0], results[0], results[0]]);
 });
 
+it('invalidates live ports on explicit disposal without rescanning peers after clone deletion', () => {
+  const {host, service, destination, first} = fixture();
+  const epoch = service.registrationEpoch;
+  host.emit('targetWasRemoved', destination);
+  host.targets.pop();
+  expect(service.registrationEpoch).toBe(epoch);
+  first.dispose();
+  expect(service.registrationEpoch).not.toBe(epoch);
+});
+
 it('keeps ordinary hats, subscriptions and inspection separate from direct delivery', async () => {
   const {host, first, last, destination} = fixture();
   const call = vi.fn(async () => ({ok: true, value: 1}));

@@ -47,6 +47,9 @@ export class TargetIndex {
         const owner = target.sprite && this.originals.get(target.sprite);
         return owner && this.has(owner) ? owner : undefined;
     }
+    isRemoved(target) {
+        return this.removed.has(target);
+    }
     remove(target) {
         // The removal event can occur inside Array.filter, before the VM swaps arrays.
         this.removed.add(target);

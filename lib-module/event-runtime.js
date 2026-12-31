@@ -313,7 +313,8 @@ export function installEvents(host) {
                 if (ports.get(owner) !== port)
                     return;
                 ports.delete(owner);
-                if (!resetting)
+                // Removed clones need no rebinding and must not invalidate surviving hats.
+                if (!resetting && !targets.isRemoved(owner))
                     registrationEpoch++;
                 for (const binding of bindings)
                     if (binding.owner === owner)
