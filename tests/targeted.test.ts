@@ -1,6 +1,6 @@
 import {EventEmitter} from 'node:events';
 import {expect, it, vi} from 'vitest';
-import {installEvents, type Context, type Result} from '../src/bundle-module.js';
+import {EVENTS_PORT, installEvents, type Context, type Result} from '../src/bundle-module.js';
 import {connectHats} from '../src/vm-hats.js';
 
 const key = Symbol.for('@kubohiroya/turbowarp-named-values/symbols/v1');
@@ -121,7 +121,7 @@ it('uses the indexed original for private symbols and accepts appended targets o
   expect(await last.deliverTo(next, event, 0)).toMatchObject({code: 'OUT_OF_SCOPE'});
 });
 
-it.each(['release', 'delete', 'sender', 'replace', 'stop'] as const)(
+it.each(['release', 'delete', 'sender', 'replace', 'stop', 'load', 'detach'] as const)(
   'cancels blocked deliveries on %s and never moves them to a new registration', async change => {
     const {host, destination, first, last, service, sender, provider} = fixture();
     const seen: unknown[] = [];
@@ -149,14 +149,42 @@ it.each(['release', 'delete', 'sender', 'replace', 'stop'] as const)(
       host.emit('BEFORE_EXECUTE');
     }
     if (change === 'stop') host.emit('PROJECT_START');
+    if (change === 'load') host.emit('PROJECT_LOADED');
+    if (change === 'detach') {
+      Reflect.deleteProperty(host, EVENTS_PORT);
+      host.emit('BEFORE_EXECUTE');
+      Object.defineProperty(host, EVENTS_PORT, {value: service, configurable: true});
+    }
     expect(unwrap(await waiting)).toMatchObject({accepted: 0, cancelled: 1});
-    if (change !== 'replace' && change !== 'sender') {
+    if (change !== 'replace' && change !== 'sender' && change !== 'detach') {
       unwrap(service.forTarget(target).receive(event, 'hat', receive, targeted));
       remove();
     }
     expect(unwrap(await service.forTarget(source).deliverTo(target, event, 3)).accepted).toBe(1);
     expect(seen).toEqual([1, 3]);
   });
+
+it.each(['missing', 'replacement'])('disables only targeted delivery for cached ports when the service is %s', async change => {
+  const {host, destination, first, last, service} = fixture();
+  const direct = vi.fn(), ordinary = vi.fn();
+  unwrap(last.receive(event, 'direct', direct, targeted));
+  unwrap(last.receive(event, 'hat', ordinary));
+  unwrap(first.receive(event, 'hat', ordinary));
+  const inFlight = first.deliverTo(destination, event, 'before detach');
+  Reflect.deleteProperty(host, EVENTS_PORT);
+  const replacement = change === 'replacement' ? installEvents(host) : undefined;
+  await inFlight;
+  expect(direct).not.toHaveBeenCalled();
+  expect(service.capabilities()).toMatchObject({events: true, targeted: false});
+  expect(last.receive(event, 'late', direct, targeted)).toMatchObject({code: 'UNAVAILABLE'});
+  expect(await first.deliverTo(destination, event, 'detached')).toMatchObject({code: 'UNAVAILABLE'});
+  expect(unwrap(await first.sendAndWait(event, 'ordinary')).completed).toBe(2);
+  expect(ordinary.mock.calls.map(([context]) => context.data)).toEqual(['ordinary', 'ordinary']);
+  replacement?.dispose();
+  Object.defineProperty(host, EVENTS_PORT, {value: service, configurable: true});
+  expect(unwrap(await first.deliverTo(destination, event, 'restored')).accepted).toBe(1);
+  expect(direct.mock.calls.map(([context]) => context.data)).toEqual(['restored']);
+});
 
 it('revalidates the symbol before running and distinguishes missing support from zero recipients', async () => {
   const {host, destination, first, last, provider} = fixture();
