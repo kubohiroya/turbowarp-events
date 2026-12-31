@@ -15,7 +15,9 @@ Send data with symbol events and manage concurrent receivers and subscriptions. 
 - Bind a producer with `bind` and pass only public fields to `tryEmit`. Producers never wait for space. Regular sends preserve object identity while producer notifications use a snapshot.
 - Stopping or replacing the project invalidates target ports. Call `reset()` explicitly if the host has no lifecycle events. Use `dispose()` to remove the service.
 
-The standalone JS still has only the `hasProvider` diagnostic. VM hats, event data and subscription blocks, saved projects and packaged player verification remain to be implemented.
+The unsandboxed extension installs the VM service. Use an event symbol for the send and receive blocks. Each receive hat has its own concurrency limit and uses the host's thread execution port. The event data reporter reads the current thread, including targeted Actors hats. Outside a receiver it returns an empty string and sets `OUTSIDE_EVENT`. Dynamic function subscriptions can be removed by ID. The host can inspect receiver changes with `onChange`.
+
+Run `node tests/parallel.vm.mjs` after building with `SCRATCH_VM_PATH` set to the Scratch VM directory and `LOADER_DIR` to the extension loader's `dist/scratch-vm`. It checks parallel scripts, yielding and FIFO with compilation off and on. Saved projects and packaged players still need integration testing.
 
 ## Build and test
 

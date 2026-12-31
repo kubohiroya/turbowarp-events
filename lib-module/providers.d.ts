@@ -1,5 +1,14 @@
 import type { EventHost, EventInput, Result, Target } from './api.js';
 interface Symbols {
+    registerMenu?(options: {
+        opcode: string;
+        field: string;
+        use: 'event';
+    }): void;
+    menuItems?(targetId: string, use: 'event'): {
+        text: string;
+        value: string;
+    }[];
     resolveFor(input: unknown, request: {
         use: 'event';
         callerTargetId: string;

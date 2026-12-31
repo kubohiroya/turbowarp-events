@@ -4,6 +4,8 @@ const symbolsKey = Symbol.for('@kubohiroya/turbowarp-named-values/symbols/v1');
 const functionsKey = Symbol.for('@kubohiroya/turbowarp-named-functions/function-calls/v1');
 
 interface Symbols {
+  registerMenu?(options: {opcode: string; field: string; use: 'event'}): void;
+  menuItems?(targetId: string, use: 'event'): {text: string; value: string}[];
   resolveFor(input: unknown, request: {use: 'event'; callerTargetId: string}):
     Result<{kind: string; use: string; id: string}>;
 }

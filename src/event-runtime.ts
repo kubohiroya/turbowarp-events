@@ -15,7 +15,7 @@ type Entry = {
   handle: Handler;
   subscriptionKey?: string;
 };
-type Binding = {owner: Target; source: object; symbolId: string; release: () => void};
+type Binding = {owner: Target; source: object; symbolId: string; sourceId: string; release: () => void};
 
 export interface TargetEvents extends EventPort<string> {
   receive(event: EventInput, blockId: string, receiver: Receiver,
@@ -23,6 +23,7 @@ export interface TargetEvents extends EventPort<string> {
   deliverTo(target: Target, event: EventInput, data: unknown): Promise<Result<DeliveryResult>>;
   receivers(event: EventInput): Result<readonly ReceiverInfo[]>;
   subscriptions(event: EventInput): Result<readonly ReceiverInfo[]>;
+  sources(event: EventInput): Result<readonly {sourceId: string; ownerId: string; symbolId: string}[]>;
   bind(source: object, event: EventInput): Result<() => void>;
   tryEmit(source: object, data: unknown): EmitResult;
 }
@@ -31,6 +32,9 @@ export interface Events {
   readonly version: 1;
   capabilities(): {events: boolean; dynamicSubscription: boolean; targeted: boolean};
   forTarget(target: Target): TargetEvents;
+  attachContext(thread: object, context: Context): () => void;
+  contextFor(thread: object): Context | undefined;
+  onChange(listener: () => void): () => void;
   reset(): void;
   dispose(): void;
 }
@@ -41,6 +45,21 @@ export function installEvents(host: EventHost): Events {
   const entries = new Set<Entry>();
   const bindings = new Set<Binding>();
   const ports = new Map<Target, TargetEvents>();
+  const observers = new Set<() => void>();
+  let contexts = new WeakMap<object, Context>();
+  let pending = false;
+  // Coalesce invalidations; observers cannot re-enter a partially changed registry.
+  function changed() {
+    if (pending || !observers.size) return;
+    pending = true;
+    void Promise.resolve().then(() => {
+      pending = false;
+      for (const listener of [...observers]) {
+        if (!observers.has(listener)) continue;
+        try { listener(); } catch { /* An observer cannot break delivery. */ }
+      }
+    });
+  }
   let sequence = 0;
   let disposed = false;
   let resetting = false;
@@ -48,6 +67,7 @@ export function installEvents(host: EventHost): Events {
   function remove(entry: Entry) {
     if (!entries.delete(entry)) return false;
     entry.queue.close();
+    changed();
     return true;
   }
 
@@ -65,6 +85,7 @@ export function installEvents(host: EventHost): Events {
       const info = Object.freeze({symbolId, ownerId: owner.id, receiverId, kind});
       const entry = {owner, info, queue: new ReceiverQueue(settings), handle};
       entries.add(entry);
+      changed();
       return success(entry);
     }
 
@@ -186,6 +207,13 @@ export function installEvents(host: EventHost): Events {
         }
         return false;
       },
+      sources(event) {
+        const symbol = lookup(event);
+        if (!symbol.ok) return symbol;
+        return success([...bindings].filter(b => b.symbolId === symbol.value &&
+          resolve(host, b.owner, {symbolId: b.symbolId}).ok).map(b =>
+          Object.freeze({sourceId: b.sourceId, ownerId: b.owner.id, symbolId: b.symbolId})));
+      },
       bind(source, event) {
         const symbol = lookup(event);
         if (!symbol.ok) return symbol;
@@ -193,9 +221,10 @@ export function installEvents(host: EventHost): Events {
           if (binding.source === source && binding.owner === owner &&
             binding.symbolId === symbol.value) return success(binding.release);
         }
-        const release = () => { bindings.delete(binding); };
-        const binding = {owner, source, symbolId: symbol.value, release};
+        const release = () => { if (bindings.delete(binding)) changed(); };
+        const binding = {owner, source, sourceId: 'source-' + ++sequence, symbolId: symbol.value, release};
         bindings.add(binding);
+        changed();
         return success(release);
       },
       tryEmit(source, data) {
@@ -256,6 +285,8 @@ export function installEvents(host: EventHost): Events {
   function reset() {
     if (resetting) return;
     resetting = true;
+    contexts = new WeakMap();
+    changed();
     try { for (const port of [...ports.values()]) port.dispose(); }
     finally { resetting = false; }
   }
@@ -265,6 +296,19 @@ export function installEvents(host: EventHost): Events {
   ] as const;
   const events: Events = {
     version: 1, forTarget, reset,
+    onChange(listener) {
+      if (!disposed) observers.add(listener);
+      return () => { observers.delete(listener); };
+    },
+    attachContext(thread, context) {
+      if (disposed || context.signal.aborted || contexts.has(thread)) throw Error('Invalid event thread');
+      contexts.set(thread, context);
+      return () => { if (contexts.get(thread) === context) contexts.delete(thread); };
+    },
+    contextFor(thread) {
+      const context = contexts.get(thread);
+      return context?.signal.aborted ? undefined : context;
+    },
     capabilities() {
       const events = !disposed && !!symbols(host);
       return {events, targeted: events, dynamicSubscription: events && !!functions(host)};
@@ -272,6 +316,7 @@ export function installEvents(host: EventHost): Events {
     dispose() {
       if (disposed) return;
       disposed = true;
+      observers.clear();
       reset();
       const off = host.off ?? host.removeListener;
       for (const [name, listener] of listeners) off?.call(host, name, listener);

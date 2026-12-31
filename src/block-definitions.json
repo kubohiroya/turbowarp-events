@@ -5,8 +5,121 @@
       "opcode": "hasProvider",
       "blockType": "BOOLEAN",
       "text": "Events API connected?",
-      "description": "Checks whether the host supplied an API provider to this instance.",
+      "ja": "イベント API に接続している",
+      "arguments": {}
+    },
+    {
+      "opcode": "send",
+      "blockType": "COMMAND",
+      "text": "send [EVENT] with [DATA]",
+      "ja": "イベント [EVENT] をデータ [DATA] とともに送る",
+      "arguments": {
+        "EVENT": {
+          "type": "STRING",
+          "menu": "events"
+        },
+        "DATA": {
+          "type": "STRING",
+          "defaultValue": ""
+        }
+      }
+    },
+    {
+      "opcode": "sendAndWait",
+      "blockType": "COMMAND",
+      "text": "send [EVENT] with [DATA] and wait",
+      "ja": "イベント [EVENT] をデータ [DATA] とともに送って待つ",
+      "arguments": {
+        "EVENT": {
+          "type": "STRING",
+          "menu": "events"
+        },
+        "DATA": {
+          "type": "STRING",
+          "defaultValue": ""
+        }
+      }
+    },
+    {
+      "opcode": "whenReceived",
+      "blockType": "EVENT",
+      "text": "when [EVENT] arrives, run up to [N] at once",
+      "ja": "イベント [EVENT] が届くたびに [N] 件まで同時に実行",
+      "arguments": {
+        "EVENT": {
+          "type": "STRING",
+          "menu": "received"
+        },
+        "N": {
+          "type": "STRING",
+          "menu": "limits"
+        }
+      }
+    },
+    {
+      "opcode": "eventData",
+      "blockType": "REPORTER",
+      "text": "received data @event",
+      "ja": "受信データ @event",
+      "arguments": {}
+    },
+    {
+      "opcode": "subscribe",
+      "blockType": "REPORTER",
+      "text": "subscribe [FUNCTION] to [EVENT]",
+      "ja": "イベント [EVENT] に [FUNCTION] を登録する",
+      "arguments": {
+        "FUNCTION": {
+          "type": "STRING",
+          "defaultValue": ""
+        },
+        "EVENT": {
+          "type": "STRING",
+          "menu": "events"
+        }
+      }
+    },
+    {
+      "opcode": "unsubscribe",
+      "blockType": "COMMAND",
+      "text": "unsubscribe [HANDLE]",
+      "ja": "購読 [HANDLE] を解除する",
+      "arguments": {
+        "HANDLE": {
+          "type": "STRING",
+          "defaultValue": ""
+        }
+      }
+    },
+    {
+      "opcode": "lastError",
+      "blockType": "REPORTER",
+      "text": "last event error",
+      "ja": "直前のイベントエラー",
       "arguments": {}
     }
-  ]
+  ],
+  "menus": {
+    "events": {
+      "acceptReporters": true,
+      "items": "eventMenu"
+    },
+    "received": {
+      "acceptReporters": false,
+      "items": "eventMenu"
+    },
+    "limits": {
+      "acceptReporters": false,
+      "items": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "8",
+        "16",
+        "32",
+        "64"
+      ]
+    }
+  }
 }

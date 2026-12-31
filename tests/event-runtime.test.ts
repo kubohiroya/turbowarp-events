@@ -225,3 +225,36 @@ it('removes a deleted sender from a live receiver queue without cancelling other
   expect(unwrap(await after).completed).toBe(1);
   expect(seen).toEqual([1,4]);
 });
+
+it('coalesces updates and exposes source identity without private state', async () => {
+  const {first, second, events} = setup();
+  const observer = vi.fn();
+  const off = events.onChange(observer);
+  const release = unwrap(first.bind({secret: 5}, event));
+  unwrap(first.bind({}, 'private'));
+  await Promise.resolve();
+  expect(observer).toHaveBeenCalledTimes(1);
+  expect(unwrap(second.sources(event))).toEqual([
+    {sourceId: expect.any(String), ownerId: 'cat', symbolId: 'a'}
+  ]);
+  expect(second.sources('private')).toMatchObject({code: 'OUT_OF_SCOPE'});
+  off();
+  release();
+  await Promise.resolve();
+  expect(observer).toHaveBeenCalledTimes(1);
+  expect(unwrap(second.sources(event))).toEqual([]);
+});
+
+it('detaches the original context only once and cannot overwrite a live thread', async () => {
+  const {events, first} = setup();
+  const thread = {};
+  unwrap(first.receive(event, 'hat', context => {
+    const release = events.attachContext(thread, context);
+    expect(events.contextFor(thread)).toBe(context);
+    expect(() => events.attachContext(thread, context)).toThrow();
+    release();
+    release();
+    expect(events.contextFor(thread)).toBeUndefined();
+  }));
+  expect(unwrap(await first.sendAndWait(event, 3)).completed).toBe(1);
+});
