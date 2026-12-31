@@ -22,7 +22,6 @@ export interface EventVM extends EventHost {
     getThreadExecutionPort?(): {
         startScript(id: string, target: Target): Thread;
     } | undefined;
-    _stopThread?(thread: Thread): void;
 }
 /** Index top-level event hats without evaluating a script or restarting an existing thread. */
 export declare function connectHats(vm: EventVM, service: Events, opcode: (local: string) => string): {

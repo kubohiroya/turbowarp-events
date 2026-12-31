@@ -8,7 +8,9 @@
 
 ## 現在の動作
 
-`installEvents(runtime)` が VM ごとに1つの配送処理を設置します。Named Values の `symbols/v1.resolveFor` が必要です。関数による購読には Named Functions の `function-calls/v1.callResult` も必要です。読込順は問いません。旧版の提供元では対応しない機能だけが利用不可になります。
+`installEvents(runtime)` が VM ごとに配送処理を登録します。Named Values 0.6.0 の `symbols/v1.resolve` で ID を解決し、用途とスプライトの公開範囲を確認します。関数購読は Named Functions 0.29.1 の `call` と `onThread` で受信データを実行スレッドに結び付けます。引数なしの関数にも対応し、引数があれば配列も1引数として渡します。開発版の `resolveFor` と `callResult` がある場合はそれぞれの検証結果を優先します。
+
+Named Values の受信中は、この拡張の受信データブロックも `eventOf(thread).detail` を参照できます。Structured Data 0.19.0 の `@event` は Named Values が配送したイベント全体を指します。この拡張の送信はこの拡張の受信先だけに届きます。両方の送信処理を自動で呼ばず、他の拡張が管理する受信データを上書きしません。
 
 - 実行中の個体から `forTarget(target)` を取得します。作品から受け取った文字列で実行個体を選ばないでください。送信先の候補は送信開始時に固定し、受信開始時に範囲と生存を再確認します。
 - `receive` はホスト用の受信登録です。既定で同時に1件、未開始32件、さらに空き待ち32件を保持します。上限はそれぞれ64、1024、1024です。送信は受理まで、送って待つ操作は完了まで待ちます。受信中の再送は循環判定のため必ず `context.sender` を使います。
@@ -18,6 +20,8 @@
 単体版はサンドボックス外で VM に配送処理を登録します。送信と受信にはイベント用シンボルを指定します。受信ハットごとの同時実行数を設定でき、起動にはホストの Thread 実行ポートを使います。データは実行中の Thread ごとに取得し、Actors の個体宛てハットからも参照できます。受信外では空文字と `OUTSIDE_EVENT` を返します。関数の動的購読は ID で解除できます。ホストは `onChange` で受信先の変化を監視できます。
 
 ビルド後、`SCRATCH_VM_PATH` に Scratch VM のディレクトリ、`LOADER_DIR` に拡張ローダーの `dist/scratch-vm` を指定して `node tests/parallel.vm.mjs` を実行します。コンパイラー有効・無効の両方で並行受信、待機、先入れ先出しを検証します。作品の保存と配布先の検証は後続です。
+
+さらに `PROVIDERS_DIR` に、ビルド済みの `named-values`、`named-functions`、`structured-data` を含む親ディレクトリを指定し、`node tests/providers.vm.mjs` で双方の受信データと配送の独立性を確認します。
 
 ## ビルドと検証
 

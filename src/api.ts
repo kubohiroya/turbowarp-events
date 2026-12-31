@@ -25,8 +25,9 @@ export type Context = Readonly<ReceiverInfo & {
 }>;
 export type Receiver = (context: Context) => void | Promise<void>;
 export type EmitResult = Readonly<{accepted: number; full: number; unavailable: number}>;
-export type Target = {readonly id: string};
+export type Target = {readonly id: string; readonly isOriginal?: boolean; readonly sprite?: object};
 export type EventHost = {
+  _stopThread?(thread: object): void;
   readonly targets: readonly Target[];
   on?(event: string, listener: (target?: Target) => void): unknown;
   off?(event: string, listener: (target?: Target) => void): unknown;

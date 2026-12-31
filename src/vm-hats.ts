@@ -12,7 +12,6 @@ export interface EventVM extends EventHost {
   threads?: readonly Thread[];
   getEditingTarget?(): Target | undefined;
   getThreadExecutionPort?(): {startScript(id: string, target: Target): Thread} | undefined;
-  _stopThread?(thread: Thread): void;
 }
 
 type Registration = {port: TargetEvents; id: string; concurrency: number; remove(): void};

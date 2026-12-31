@@ -258,3 +258,90 @@ it('detaches the original context only once and cannot overwrite a live thread',
   }));
   expect(unwrap(await first.sendAndWait(event, 3)).completed).toBe(1);
 });
+
+it('checks published symbol ownership against the original sprite and denies missing metadata', async () => {
+  const sprite = {};
+  const stage = {id:'stage'};
+  const original = {id:'cat', sprite, isOriginal:true};
+  const clone = {id:'clone', sprite, isOriginal:false};
+  const outsider = {id:'other', sprite:{}, isOriginal:false};
+  const targets = [stage,original,clone,outsider];
+  const host = {targets};
+  const events = installEvents(host);
+  const sender = events.forTarget(clone);
+  const privateEvent = {id:'a',kind:'symbol',use:'event',scope:'sprite',ownerId:'cat'};
+  let definition: object | undefined = privateEvent;
+  Reflect.set(host, symbols, {resolve:()=>definition,menuItems:()=>[]});
+  const received = vi.fn();
+  unwrap(events.forTarget(original).receive(event,'hat',received));
+  expect(unwrap(await sender.sendAndWait(event,1)).completed).toBe(1);
+  expect(await events.forTarget(outsider).send(event,1)).toMatchObject({code:'OUT_OF_SCOPE'});
+  expect(await events.forTarget(stage).send(event,1)).toMatchObject({code:'OUT_OF_SCOPE'});
+  definition = {...privateEvent,scope:'global'};
+  expect(unwrap(await events.forTarget(stage).sendAndWait(event,2)).completed).toBe(1);
+  definition = {...privateEvent,use:'general'};
+  expect(await sender.send(event,3)).toMatchObject({code:'WRONG_USE'});
+  definition = {id:'a',kind:'symbol',use:'event'};
+  expect(await sender.send(event,4)).toMatchObject({code:'OUT_OF_SCOPE'});
+  definition = undefined;
+  expect(await sender.send(event,5)).toMatchObject({code:'NOT_FOUND'});
+  definition = privateEvent;
+  targets.splice(targets.indexOf(original),1);
+  expect(await sender.send(event,6)).toMatchObject({code:'OUT_OF_SCOPE'});
+  expect(received).toHaveBeenCalledTimes(2);
+});
+
+it('uses the published function thread for nested sends and cancels only its own subscription', async () => {
+  const {host,events,first,second} = setup();
+  const stop = vi.fn();
+  Reflect.set(host,'_stopThread',stop);
+  const threads: object[] = [];
+  const gates = [latch(),latch()];
+  const args: unknown[] = [];
+  Reflect.set(host,functions,{
+    resolve: (name:string) => ({parameters:{properties:name === 'none' ? {} : {arg:{}}}}),
+    async call(name:string, inputs:unknown, target:string, options:{onThread(t:object):void}) {
+      const thread = {name,target};
+      options.onThread(thread);
+      threads.push(thread);
+      args.push(inputs);
+      await gates[threads.length-1]!.pending;
+    }
+  });
+  const sub = unwrap(second.subscribe(event,'none'));
+  unwrap(second.subscribe(event,'one'));
+  const pending = first.sendAndWait(event,[1,2]);
+  await Promise.resolve();
+  expect(args).toEqual([[],[[1,2]]]);
+  const [left,right] = threads;
+  const context = events.contextFor(left!)!;
+  expect(context.data).toEqual([1,2]);
+  expect(await context.sender.sendAndWait(event,3)).toMatchObject({code:'CIRCULAR_WAIT'});
+  expect(second.unsubscribe(sub.id)).toBe(true);
+  expect(stop).toHaveBeenCalledExactlyOnceWith(left);
+  expect(events.contextFor(left!)).toBeUndefined();
+  expect(events.contextFor(right!)?.ownerId).toBe('mouse');
+  gates.forEach(g=>g.release());
+  expect(unwrap(await pending)).toMatchObject({accepted:2,cancelled:1,completed:1});
+  expect(events.contextFor(right!)).toBeUndefined();
+});
+
+it('uses the native event detail without taking over the other service or dispatching again', async () => {
+  const {host,events,a,first} = setup();
+  const scratch = {vm:{runtime:host},extensions:{unsandboxed:true}};
+  const {createExtension} = await import('../src/bundle-module.js');
+  const ext = createExtension(scratch as unknown as Parameters<typeof createExtension>[0]);
+  const key = Symbol.for('@kubohiroya/turbowarp-named-values/events/v1');
+  const thread = {};
+  const detail = {entries:[1]};
+  const native = {eventOf:(t:object) => t === thread ? {detail} : undefined};
+  Reflect.set(host,key,native);
+  const received = vi.fn();
+  unwrap(first.receive(event,'hat',received));
+  expect(ext.eventData({}, {thread,target:a})).toBe(detail);
+  expect(ext.eventData({}, {thread:{},target:a})).toBe('');
+  expect(received).not.toHaveBeenCalled();
+  ext.dispose();
+  events.dispose();
+  expect(Reflect.get(host,key)).toBe(native);
+});

@@ -2,7 +2,7 @@ import type {
   Context, DeliveryResult, EmitResult, EventHost, EventInput, EventPort, Options,
   Receiver, ReceiverInfo, ReceiverKind, Result, Target
 } from './api.js';
-import {error, functions, resolve, success, symbols} from './providers.js';
+import {error, functions, invoke, resolve, success, symbols} from './providers.js';
 import {limits, ReceiverQueue, type Execution, type Outcome, type Ticket} from './receiver-queue.js';
 
 export const EVENTS_PORT = Symbol.for('@kubohiroya/turbowarp-events/events/v1');
@@ -186,10 +186,10 @@ export function installEvents(host: EventHost): Events {
           return error('INVALID_FUNCTION');
         }
         const id = 'subscription-' + ++sequence;
-        const entry = register(symbol.value, id, 'subscription', options, async ({data, signal}) => {
-          if (functions(host) !== calls) return 'cancelled';
-          const result = await calls.callResult(handler, [data], owner.id, {signal});
-          return result.ok ? 'completed' : result.code === 'CANCELLED' ? 'cancelled' : 'failed';
+        const entry = register(symbol.value, id, 'subscription', options, context => {
+          if (functions(host) !== calls) return Promise.resolve('cancelled');
+          return invoke(calls, handler, owner, context,
+            thread => events.attachContext(thread, context), thread => host._stopThread?.(thread));
         });
         if (!entry.ok) return entry;
         // The public registration ID cannot be used to cancel a subscription.

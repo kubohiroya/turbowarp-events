@@ -8,7 +8,9 @@ Send data with symbol events and manage concurrent receivers and subscriptions. 
 
 ## Current behavior
 
-`installEvents(runtime)` installs one service per VM. It requires Named Values with `symbols/v1.resolveFor`. Function subscriptions additionally need Named Functions with `function-calls/v1.callResult`. Load either provider first. Missing methods disable only the dependent capabilities.
+`installEvents(runtime)` installs one service per VM. Named Values 0.6.0 resolves IDs through `symbols/v1.resolve`. The adapter verifies use and visibility for the calling sprite. Function subscriptions use `call` with `onThread` in Named Functions 0.29.1 to bind data to the execution thread. Zero-argument handlers get no arguments. Other handlers receive one argument even for arrays. Development providers with `resolveFor` or `callResult` retain their typed results.
+
+Inside a Named Values receiver, the event data reporter also reads `eventOf(thread).detail`. Structured Data 0.19.0 exposes the full Named Values event as `@event`. Sends from this extension reach its own receivers only. Neither service forwards messages to the other or takes over the other service's context.
 
 - Bind `forTarget(target)` to a live execution target supplied by the VM. Never take the caller from project input. Each send snapshots receivers and rechecks permissions and identity before starting work.
 - Register host callbacks with `receive`. Defaults per receiver are one running job, 32 queued and 32 waiting for space. Limits are 64, 1024 and 1024 respectively. Use `send` for admission and `sendAndWait` for completion. Use `context.sender` inside a receiver so nested sends participate in cycle detection.
@@ -18,6 +20,8 @@ Send data with symbol events and manage concurrent receivers and subscriptions. 
 The unsandboxed extension installs the VM service. Use an event symbol for the send and receive blocks. Each receive hat has its own concurrency limit and uses the host's thread execution port. The event data reporter reads the current thread, including targeted Actors hats. Outside a receiver it returns an empty string and sets `OUTSIDE_EVENT`. Dynamic function subscriptions can be removed by ID. The host can inspect receiver changes with `onChange`.
 
 Run `node tests/parallel.vm.mjs` after building with `SCRATCH_VM_PATH` set to the Scratch VM directory and `LOADER_DIR` to the extension loader's `dist/scratch-vm`. It checks parallel scripts, yielding and FIFO with compilation off and on. Saved projects and packaged players still need integration testing.
+
+To check both delivery paths, also set `PROVIDERS_DIR` to a directory containing the built packages as `named-values`, `named-functions` and `structured-data` and run `node tests/providers.vm.mjs`.
 
 ## Build and test
 

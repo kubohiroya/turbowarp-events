@@ -2,7 +2,7 @@ import { extensionConfig } from './config.js';
 import definitions from './block-definitions.json' with { type: 'json' };
 import { EVENTS_PORT, installEvents } from './event-runtime.js';
 import { connectHats } from './vm-hats.js';
-import { symbols } from './providers.js';
+import { nativeEvent, symbols } from './providers.js';
 export class EventsExtension {
     constructor(scratch, api) {
         this.scratch = scratch;
@@ -68,8 +68,10 @@ export class EventsExtension {
     }
     eventData(_, util) {
         const context = this.events?.contextFor(util.thread);
-        this.result(util.thread, context ? '' : 'OUTSIDE_EVENT');
-        return context ? context.data : '';
+        const runtime = this.scratch.vm?.runtime;
+        const native = !context && runtime ? nativeEvent(runtime, util.thread) : undefined;
+        this.result(util.thread, context || native ? '' : 'OUTSIDE_EVENT');
+        return context ? context.data : native ? native.detail : '';
     }
     send(args, util) { return this.dispatch(args, util, false); }
     sendAndWait(args, util) { return this.dispatch(args, util, true); }

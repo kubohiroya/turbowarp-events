@@ -56,8 +56,11 @@ export type EmitResult = Readonly<{
 }>;
 export type Target = {
     readonly id: string;
+    readonly isOriginal?: boolean;
+    readonly sprite?: object;
 };
 export type EventHost = {
+    _stopThread?(thread: object): void;
     readonly targets: readonly Target[];
     on?(event: string, listener: (target?: Target) => void): unknown;
     off?(event: string, listener: (target?: Target) => void): unknown;

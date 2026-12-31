@@ -1,4 +1,10 @@
-import type { EventHost, EventInput, Result, Target } from './api.js';
+import type { Context, EventHost, EventInput, Result, Target } from './api.js';
+import type { Outcome } from './receiver-queue.js';
+type Definition = {
+    kind: string;
+    use: string;
+    id: string;
+};
 interface Symbols {
     registerMenu?(options: {
         opcode: string;
@@ -9,18 +15,25 @@ interface Symbols {
         text: string;
         value: string;
     }[];
-    resolveFor(input: unknown, request: {
+    resolve?(input: unknown): (Definition & {
+        scope: string;
+        ownerId: string;
+    }) | undefined;
+    resolveFor?(input: unknown, request: {
         use: 'event';
         callerTargetId: string;
-    }): Result<{
-        kind: string;
-        use: string;
-        id: string;
-    }>;
+    }): Result<Definition>;
 }
 interface Functions {
-    resolve(callee: string, targetId: string): unknown;
-    callResult(callee: string, args: unknown, targetId: string, options: {
+    resolve(callee: string, targetId: string): {
+        parameters?: {
+            properties?: object;
+        };
+    } | undefined;
+    call?(callee: string, args: unknown[], targetId: string, options: {
+        onThread(thread: object): void;
+    }): Promise<unknown>;
+    callResult?(callee: string, args: unknown[], targetId: string, options: {
         signal: AbortSignal;
     }): Promise<Result<unknown>>;
 }
@@ -34,5 +47,9 @@ export declare const success: <T>(value: T) => {
 };
 export declare function symbols(host: EventHost): Symbols | undefined;
 export declare function functions(host: EventHost): Functions | undefined;
+export declare function nativeEvent(host: EventHost, thread: object): {
+    detail: unknown;
+} | undefined;
 export declare function resolve(host: EventHost, target: Target, event: EventInput): Result<string>;
+export declare function invoke(calls: Functions, handler: string, owner: Target, context: Context, attach: (thread: object) => () => void, stop?: (thread: object) => void): Promise<Outcome>;
 export {};

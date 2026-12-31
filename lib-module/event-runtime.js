@@ -1,4 +1,4 @@
-import { error, functions, resolve, success, symbols } from './providers.js';
+import { error, functions, invoke, resolve, success, symbols } from './providers.js';
 import { limits, ReceiverQueue } from './receiver-queue.js';
 export const EVENTS_PORT = Symbol.for('@kubohiroya/turbowarp-events/events/v1');
 /** Install once per VM. Independent bundles discover the same service via EVENTS_PORT. */
@@ -164,11 +164,10 @@ export function installEvents(host) {
                     return error('INVALID_FUNCTION');
                 }
                 const id = 'subscription-' + ++sequence;
-                const entry = register(symbol.value, id, 'subscription', options, async ({ data, signal }) => {
+                const entry = register(symbol.value, id, 'subscription', options, context => {
                     if (functions(host) !== calls)
-                        return 'cancelled';
-                    const result = await calls.callResult(handler, [data], owner.id, { signal });
-                    return result.ok ? 'completed' : result.code === 'CANCELLED' ? 'cancelled' : 'failed';
+                        return Promise.resolve('cancelled');
+                    return invoke(calls, handler, owner, context, thread => events.attachContext(thread, context), thread => host._stopThread?.(thread));
                 });
                 if (!entry.ok)
                     return entry;

@@ -145,6 +145,7 @@ var block_definitions_default = {
 // src/providers.ts
 var symbolsKey = Symbol.for("@kubohiroya/turbowarp-named-values/symbols/v1");
 var functionsKey = Symbol.for("@kubohiroya/turbowarp-named-functions/function-calls/v1");
+var nativeEventsKey = Symbol.for("@kubohiroya/turbowarp-named-values/events/v1");
 var error = (code) => ({
 	ok: false,
 	code
@@ -155,11 +156,14 @@ var success = (value) => ({
 });
 function symbols(host) {
 	const port = Reflect.get(host, symbolsKey);
-	if (typeof port?.resolveFor === "function") return port;
+	if (typeof port?.resolveFor === "function" || typeof port?.resolve === "function" && typeof port.menuItems === "function") return port;
 }
 function functions(host) {
 	const port = Reflect.get(host, functionsKey);
-	if (typeof port?.callResult === "function" && typeof port.resolve === "function") return port;
+	if (typeof port?.resolve === "function" && (typeof port.callResult === "function" || typeof port.call === "function")) return port;
+}
+function nativeEvent(host, thread) {
+	return Reflect.get(host, nativeEventsKey)?.eventOf?.(thread);
 }
 function resolve(host, target, event) {
 	if (!host.targets.includes(target)) return error("NO_TARGET");
@@ -167,16 +171,54 @@ function resolve(host, target, event) {
 	if (!port) return error("UNAVAILABLE");
 	const value = typeof event === "object" && event !== null && "symbolId" in event ? { $symbol: event.symbolId } : event;
 	try {
-		const result = port.resolveFor(value, {
-			callerTargetId: target.id,
-			use: "event"
-		});
-		if (!result.ok) return error(result.code);
-		const { id, kind, use } = result.value;
-		if (kind !== "symbol" || use !== "event") return error("WRONG_USE");
-		return typeof id === "string" && id ? success(id) : error("INVALID_SYMBOL");
+		let symbol;
+		if (port.resolveFor) {
+			const result = port.resolveFor(value, {
+				callerTargetId: target.id,
+				use: "event"
+			});
+			if (!result.ok) return error(result.code);
+			symbol = result.value;
+		} else {
+			const found = port.resolve?.(value);
+			if (!found) return error("NOT_FOUND");
+			if (found.scope !== "global") {
+				const owner = target.isOriginal === false ? target.sprite && host.targets.find((t) => t.isOriginal !== false && t.sprite === target.sprite) : target;
+				if (!owner || found.scope !== "sprite" || found.ownerId !== owner.id) return error("OUT_OF_SCOPE");
+			}
+			symbol = found;
+		}
+		if (symbol.kind !== "symbol" || symbol.use !== "event") return error("WRONG_USE");
+		return typeof symbol.id === "string" && symbol.id ? success(symbol.id) : error("INVALID_SYMBOL");
 	} catch {
 		return error("UNAVAILABLE");
+	}
+}
+async function invoke(calls, handler, owner, context, attach, stop) {
+	const { signal, data } = context;
+	const source = calls.resolve(handler, owner.id);
+	if (!source) return "failed";
+	const args = source.parameters && !Object.keys(source.parameters.properties ?? {}).length ? [] : [data];
+	if (calls.callResult) {
+		const result = await calls.callResult(handler, args, owner.id, { signal });
+		return result.ok ? "completed" : result.code === "CANCELLED" ? "cancelled" : "failed";
+	}
+	let detach;
+	let thread;
+	const abort = () => {
+		if (thread) stop?.(thread);
+	};
+	signal.addEventListener("abort", abort, { once: true });
+	try {
+		await calls.call(handler, args, owner.id, { onThread(current) {
+			thread = current;
+			if (signal.aborted) abort();
+			else detach = attach(current);
+		} });
+		return signal.aborted ? "cancelled" : "completed";
+	} finally {
+		signal.removeEventListener("abort", abort);
+		detach?.();
 	}
 }
 // src/receiver-queue.ts
@@ -447,10 +489,9 @@ function installEvents(host) {
 					return error("INVALID_FUNCTION");
 				}
 				const id = "subscription-" + ++sequence;
-				const entry = register(symbol.value, id, "subscription", options, async ({ data, signal }) => {
-					if (functions(host) !== calls) return "cancelled";
-					const result = await calls.callResult(handler, [data], owner.id, { signal });
-					return result.ok ? "completed" : result.code === "CANCELLED" ? "cancelled" : "failed";
+				const entry = register(symbol.value, id, "subscription", options, (context) => {
+					if (functions(host) !== calls) return Promise.resolve("cancelled");
+					return invoke(calls, handler, owner, context, (thread) => events.attachContext(thread, context), (thread) => host._stopThread?.(thread));
 				});
 				if (!entry.ok) return entry;
 				const key = Array.from(crypto.getRandomValues(/* @__PURE__ */ new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -802,8 +843,10 @@ var EventsExtension = class {
 	}
 	eventData(_, util) {
 		const context = this.events?.contextFor(util.thread);
-		this.result(util.thread, context ? "" : "OUTSIDE_EVENT");
-		return context ? context.data : "";
+		const runtime = this.scratch.vm?.runtime;
+		const native = !context && runtime ? nativeEvent(runtime, util.thread) : void 0;
+		this.result(util.thread, context || native ? "" : "OUTSIDE_EVENT");
+		return context ? context.data : native ? native.detail : "";
 	}
 	send(args, util) {
 		return this.dispatch(args, util, false);

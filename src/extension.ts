@@ -4,7 +4,7 @@ import type {ScratchApi, TurboWarpExtension} from './runtime-api.js';
 import type {EventInput, EventPort, Target} from './api.js';
 import {EVENTS_PORT, installEvents, type Events} from './event-runtime.js';
 import {connectHats} from './vm-hats.js';
-import {symbols} from './providers.js';
+import {nativeEvent, symbols} from './providers.js';
 
 type Utility = {target: Target; thread: object};
 type Message = {EVENT: EventInput; DATA: unknown};
@@ -80,8 +80,10 @@ export class EventsExtension implements TurboWarpExtension {
 
   eventData(_: unknown, util: Utility) {
     const context = this.events?.contextFor(util.thread);
-    this.result(util.thread, context ? '' : 'OUTSIDE_EVENT');
-    return context ? context.data : '';
+    const runtime = this.scratch.vm?.runtime;
+    const native = !context && runtime ? nativeEvent(runtime, util.thread) : undefined;
+    this.result(util.thread, context || native ? '' : 'OUTSIDE_EVENT');
+    return context ? context.data : native ? native.detail : '';
   }
 
   send(args: Message, util: Utility) { return this.dispatch(args, util, false); }
