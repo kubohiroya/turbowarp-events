@@ -45,6 +45,7 @@ export declare class ReceiverQueue {
     private finish;
     private drain;
     cancelFrom(origin: object): void;
+    cancelAll(): void;
     close(): void;
     private cancel;
 }

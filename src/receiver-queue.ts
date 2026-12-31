@@ -111,10 +111,14 @@ export class ReceiverQueue {
     this.cancel(job => job.origin === origin);
   }
 
+  cancelAll() {
+    this.cancel(() => true);
+  }
+
   close() {
     if (this.closed) return;
     this.closed = true;
-    this.cancel(() => true);
+    this.cancelAll();
   }
 
   private cancel(matches: (job: Job) => boolean) {

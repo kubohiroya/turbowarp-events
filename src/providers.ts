@@ -1,4 +1,5 @@
 import type {Context, EventHost, EventInput, Result, Target} from './api.js';
+import type {TargetIndex} from './target-index.js';
 import type {Outcome} from './receiver-queue.js';
 
 const symbolsKey = Symbol.for('@kubohiroya/turbowarp-named-values/symbols/v1');
@@ -7,6 +8,7 @@ const nativeEventsKey = Symbol.for('@kubohiroya/turbowarp-named-values/events/v1
 
 type Definition = {kind: string; use: string; id: string};
 interface Symbols {
+  onChange?(listener: () => void): () => void;
   registerMenu?(options: {opcode: string; field: string; use: 'event'}): void;
   menuItems?(targetId: string, use: 'event'): {text: string; value: string}[];
   resolve?(input: unknown): (Definition & {scope: string; ownerId: string}) | undefined;
@@ -41,8 +43,8 @@ export function nativeEvent(host: EventHost, thread: object): {detail: unknown} 
   return Reflect.get(host, nativeEventsKey)?.eventOf?.(thread);
 }
 
-export function resolve(host: EventHost, target: Target, event: EventInput): Result<string> {
-  if (!host.targets.includes(target)) return error('NO_TARGET');
+export function resolve(host: EventHost, targets: TargetIndex, target: Target, event: EventInput): Result<string> {
+  if (!targets.has(target)) return error('NO_TARGET');
   const port = symbols(host);
   if (!port) return error('UNAVAILABLE');
   const value = typeof event === 'object' && event !== null && 'symbolId' in event
@@ -58,9 +60,7 @@ export function resolve(host: EventHost, target: Target, event: EventInput): Res
       const found = port.resolve?.(value);
       if (!found) return error('NOT_FOUND');
       if (found.scope !== 'global') {
-        const owner = target.isOriginal === false
-          ? target.sprite && host.targets.find(t => t.isOriginal !== false && t.sprite === target.sprite)
-          : target;
+        const owner = targets.original(target);
         if (!owner || found.scope !== 'sprite' || found.ownerId !== owner.id) return error('OUT_OF_SCOPE');
       }
       symbol = found;

@@ -3,6 +3,7 @@ import type {
   Receiver, ReceiverInfo, ReceiverKind, Result, Target
 } from './api.js';
 import {error, functions, invoke, resolve, success, symbols} from './providers.js';
+import {TargetIndex} from './target-index.js';
 import {limits, ReceiverQueue, type Execution, type Outcome, type Ticket} from './receiver-queue.js';
 
 export const EVENTS_PORT = Symbol.for('@kubohiroya/turbowarp-events/events/v1');
@@ -30,6 +31,8 @@ export interface TargetEvents extends EventPort<string> {
 
 export interface Events {
   readonly version: 1;
+  /** Changes when a target port or the entire registry is discarded. */
+  readonly registrationEpoch?: number;
   capabilities(): {events: boolean; dynamicSubscription: boolean; targeted: boolean};
   forTarget(target: Target): TargetEvents;
   attachContext(thread: object, context: Context): () => void;
@@ -42,7 +45,10 @@ export interface Events {
 /** Install once per VM. Independent bundles discover the same service via EVENTS_PORT. */
 export function installEvents(host: EventHost): Events {
   if (Reflect.has(host, EVENTS_PORT)) throw new Error('Event provider already installed');
+  const targets = new TargetIndex(host);
   const entries = new Set<Entry>();
+  const targeted = new Map<Target, Map<string, Map<string, Entry>>>();
+  let provider = symbols(host);
   const bindings = new Set<Binding>();
   const ports = new Map<Target, TargetEvents>();
   const observers = new Set<() => void>();
@@ -61,22 +67,49 @@ export function installEvents(host: EventHost): Events {
     });
   }
   let sequence = 0;
+  let registrationEpoch = 0;
   let disposed = false;
   let resetting = false;
 
-  function remove(entry: Entry) {
-    if (!entries.delete(entry)) return false;
-    entry.queue.close();
+  function checkProvider() {
+    const current = symbols(host);
+    if (current === provider) return;
+    provider = current;
     changed();
-    return true;
+    // Preserve host callbacks, but never replay old work under a new authority.
+    for (const bySymbol of targeted.values()) {
+      for (const hats of bySymbol.values()) {
+        for (const entry of hats.values()) entry.queue.cancelAll();
+      }
+    }
   }
 
   function forTarget(owner: Target): TargetEvents {
     const existing = ports.get(owner);
     if (existing) return existing;
-    const live = () => !disposed && !resetting && ports.get(owner) === port && host.targets.includes(owner);
+    const owned = new Set<Entry>();
+    const outgoing = new Map<ReceiverQueue, number>();
+    const live = () => !disposed && !resetting && ports.get(owner) === port && targets.has(owner);
+
     function lookup(input: EventInput) {
-      return live() ? resolve(host, owner, input) : error('NO_TARGET');
+      checkProvider();
+      return live() ? resolve(host, targets, owner, input) : error('NO_TARGET');
+    }
+
+    function remove(entry: Entry) {
+      if (!owned.delete(entry)) return false;
+      entries.delete(entry);
+      const {kind, symbolId, receiverId} = entry.info;
+      if (kind === 'targeted') {
+        const bySymbol = targeted.get(owner)!;
+        const hats = bySymbol.get(symbolId)!;
+        hats.delete(receiverId);
+        if (!hats.size) bySymbol.delete(symbolId);
+        if (!bySymbol.size) targeted.delete(owner);
+      }
+      entry.queue.close();
+      changed();
+      return true;
     }
 
     function register(symbolId: string, receiverId: string, kind: ReceiverKind, options: Options, handle: Handler) {
@@ -84,6 +117,15 @@ export function installEvents(host: EventHost): Events {
       if (!settings) return error('INVALID_LIMIT');
       const info = Object.freeze({symbolId, ownerId: owner.id, receiverId, kind});
       const entry = {owner, info, queue: new ReceiverQueue(settings), handle};
+      if (kind === 'targeted') {
+        const bySymbol = targeted.get(owner) ?? new Map<string, Map<string, Entry>>();
+        const hats = bySymbol.get(symbolId) ?? new Map<string, Entry>();
+        if (hats.has(receiverId)) return error('DUPLICATE');
+        hats.set(receiverId, entry);
+        bySymbol.set(symbolId, hats);
+        targeted.set(owner, bySymbol);
+      }
+      owned.add(entry);
       entries.add(entry);
       changed();
       return success(entry);
@@ -91,14 +133,17 @@ export function installEvents(host: EventHost): Events {
 
     function matches(entry: Entry, symbolId: string) {
       if (entry.info.symbolId !== symbolId) return false;
-      const resolved = resolve(host, entry.owner, {symbolId});
+      const resolved = resolve(host, targets, entry.owner, {symbolId});
       return resolved.ok && resolved.value === symbolId;
     }
 
     function candidates(id: string, target?: Target) {
-      return [...entries].filter(entry => matches(entry, id) && (target
-        ? entry.owner === target && entry.info.kind === 'targeted'
-        : entry.info.kind !== 'targeted'));
+      if (target) {
+        // dispatch validated target visibility once for this entire bucket.
+        const hats = targeted.get(target)?.get(id);
+        return hats ? Array.from(hats.values()) : [];
+      }
+      return [...entries].filter(entry => entry.info.kind !== 'targeted' && matches(entry, id));
     }
 
     function work(entry: Entry, deliveryId: string, data: unknown) {
@@ -106,12 +151,26 @@ export function installEvents(host: EventHost): Events {
         const symbolId = entry.info.symbolId;
         // Check both parties again after a capacity wait.
         const sender = lookup({symbolId});
-        if (!sender.ok || sender.value !== symbolId || !matches(entry, symbolId)) return 'cancelled';
+        if (!sender.ok || sender.value !== symbolId || !matches(entry, symbolId) ||
+            job.controller.signal.aborted) return 'cancelled';
         return entry.handle(Object.freeze({
           ...entry.info, deliveryId, data, signal: job.controller.signal,
           sender: Object.freeze(makeSender(entry.owner, job))
         }));
       };
+    }
+
+    // Index outgoing work too, so removing a sender never enumerates unrelated receivers.
+    function submit(entry: Entry, id: string, data: unknown, caller?: Execution, wait = false) {
+      const queue = entry.queue;
+      const ticket = queue.submit(port, work(entry, id, data), caller, wait);
+      outgoing.set(queue, (outgoing.get(queue) ?? 0) + 1);
+      void ticket.finished.then(() => {
+        const remaining = outgoing.get(queue)! - 1;
+        if (remaining) outgoing.set(queue, remaining);
+        else outgoing.delete(queue);
+      });
+      return ticket;
     }
 
     async function dispatch(event: EventInput, data: unknown, wait: boolean,
@@ -120,8 +179,9 @@ export function installEvents(host: EventHost): Events {
       const symbol = lookup(event);
       if (!symbol.ok) return symbol;
       if (target) {
-        const dest = resolve(host, target, {symbolId: symbol.value});
+        const dest = resolve(host, targets, target, {symbolId: symbol.value});
         if (!dest.ok) return dest;
+        if (dest.value !== symbol.value) return error('INVALID_SYMBOL');
       }
       const snapshot = candidates(symbol.value, target);
       for (const {queue} of snapshot) {
@@ -129,8 +189,7 @@ export function installEvents(host: EventHost): Events {
         if (reason) return error(reason);
       }
       const id = 'delivery-' + ++sequence;
-      const tickets: Ticket[] = snapshot.map(entry =>
-        entry.queue.submit(port, work(entry, id, data), caller, wait));
+      const tickets: Ticket[] = snapshot.map(entry => submit(entry, id, data, caller, wait));
       const admitted = await Promise.all(tickets.map(ticket => ticket.accepted));
       const result = {id, accepted: 0, completed: 0, failed: 0, cancelled: 0};
       for (const accepted of admitted) {
@@ -161,10 +220,11 @@ export function installEvents(host: EventHost): Events {
         const symbol = lookup(event);
         if (!symbol.ok) return symbol;
         const kind = options.targeted ? 'targeted' : 'hat';
-        for (const entry of entries) {
-          const {receiverId, symbolId} = entry.info;
-          if (entry.owner === owner && entry.info.kind === kind && receiverId === blockId &&
-            symbolId === symbol.value) return error('DUPLICATE');
+        if (kind === 'hat') {
+          for (const {info} of owned) {
+            if (info.kind === kind && info.receiverId === blockId &&
+                info.symbolId === symbol.value) return error('DUPLICATE');
+          }
         }
         const entry = register(symbol.value, blockId, kind, options, async context => {
           await receiver(context);
@@ -205,8 +265,8 @@ export function installEvents(host: EventHost): Events {
       },
       unsubscribe(id) {
         if (!live()) return false;
-        for (const entry of entries) {
-          if (entry.owner === owner && entry.info.kind === 'subscription' &&
+        for (const entry of owned) {
+          if (entry.info.kind === 'subscription' &&
             entry.subscriptionKey === id) return remove(entry);
         }
         return false;
@@ -215,7 +275,7 @@ export function installEvents(host: EventHost): Events {
         const symbol = lookup(event);
         if (!symbol.ok) return symbol;
         return success(Object.freeze([...bindings].filter(b => b.symbolId === symbol.value &&
-          resolve(host, b.owner, {symbolId: b.symbolId}).ok).map(b =>
+          resolve(host, targets, b.owner, {symbolId: b.symbolId}).ok).map(b =>
           Object.freeze({sourceId: b.sourceId, ownerId: b.owner.id, symbolId: b.symbolId}))));
       },
       bind(source, event) {
@@ -251,7 +311,7 @@ export function installEvents(host: EventHost): Events {
               result.full++;
               continue;
             }
-            entry.queue.submit(port, work(entry, id, payload));
+            submit(entry, id, payload);
             result.accepted++;
           }
         }
@@ -260,15 +320,14 @@ export function installEvents(host: EventHost): Events {
       dispose() {
         if (ports.get(owner) !== port) return;
         ports.delete(owner);
+        if (!resetting) registrationEpoch++;
         for (const binding of bindings) if (binding.owner === owner) binding.release();
-        for (const entry of [...entries]) {
-          if (entry.owner === owner) remove(entry);
-          else if (!resetting) entry.queue.cancelFrom(port);
-        }
+        for (const entry of owned) remove(entry);
+        if (!resetting) for (const queue of outgoing.keys()) queue.cancelFrom(port);
       }
     };
     // Invalidated ports must never gain authority if a target is subsequently added.
-    if (!disposed && !resetting && host.targets.includes(owner)) {
+    if (!disposed && !resetting && targets.has(owner)) {
       ports.set(owner, port);
       dispatchers.set(owner, dispatch);
     }
@@ -289,17 +348,25 @@ export function installEvents(host: EventHost): Events {
   function reset() {
     if (resetting) return;
     resetting = true;
+    registrationEpoch++;
+    targets.reset();
     contexts = new WeakMap();
     changed();
     try { for (const port of [...ports.values()]) port.dispose(); }
     finally { resetting = false; }
   }
-  const removeTarget = (target?: Target) => { if (target) ports.get(target)?.dispose(); };
+  const removeTarget = (target?: Target) => {
+    if (!target) return;
+    targets.remove(target);
+    ports.get(target)?.dispose();
+  };
   const listeners = [
-    ['PROJECT_STOP_ALL', reset], ['PROJECT_LOADED', reset], ['targetWasRemoved', removeTarget]
+    ['PROJECT_STOP_ALL', reset], ['PROJECT_LOADED', reset], ['PROJECT_START', reset],
+    ['targetWasRemoved', removeTarget], ['BEFORE_EXECUTE', checkProvider]
   ] as const;
   const events: Events = {
     version: 1, forTarget, reset,
+    get registrationEpoch() { return registrationEpoch; },
     onChange(listener) {
       if (!disposed) observers.add(listener);
       return () => { observers.delete(listener); };

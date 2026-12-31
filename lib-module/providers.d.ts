@@ -1,4 +1,5 @@
 import type { Context, EventHost, EventInput, Result, Target } from './api.js';
+import type { TargetIndex } from './target-index.js';
 import type { Outcome } from './receiver-queue.js';
 type Definition = {
     kind: string;
@@ -6,6 +7,7 @@ type Definition = {
     id: string;
 };
 interface Symbols {
+    onChange?(listener: () => void): () => void;
     registerMenu?(options: {
         opcode: string;
         field: string;
@@ -55,6 +57,6 @@ export declare function functions(host: EventHost): Functions | undefined;
 export declare function nativeEvent(host: EventHost, thread: object): {
     detail: unknown;
 } | undefined;
-export declare function resolve(host: EventHost, target: Target, event: EventInput): Result<string>;
+export declare function resolve(host: EventHost, targets: TargetIndex, target: Target, event: EventInput): Result<string>;
 export declare function invoke(calls: Functions, handler: string, origin: FunctionIdentity, owner: Target, context: Context, attach: (thread: object) => () => void, stop?: (thread: object) => void): Promise<Outcome>;
 export {};

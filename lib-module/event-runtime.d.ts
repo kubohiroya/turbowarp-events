@@ -17,6 +17,8 @@ export interface TargetEvents extends EventPort<string> {
 }
 export interface Events {
     readonly version: 1;
+    /** Changes when a target port or the entire registry is discarded. */
+    readonly registrationEpoch?: number;
     capabilities(): {
         events: boolean;
         dynamicSubscription: boolean;
