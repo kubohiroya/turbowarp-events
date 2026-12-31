@@ -3,6 +3,7 @@
 // Description: Send data with symbol events and manage concurrent receivers and subscriptions.
 // By: Hiroya Kubo
 // License: MPL-2.0
+// Unsandboxed: required
 
 (function (Scratch) {
   'use strict';
