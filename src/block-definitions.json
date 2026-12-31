@@ -1,0 +1,12 @@
+{
+  "extensionName": "Events",
+  "blocks": [
+    {
+      "opcode": "hasProvider",
+      "blockType": "BOOLEAN",
+      "text": "Events API connected?",
+      "description": "Checks whether the host supplied an API provider to this instance.",
+      "arguments": {}
+    }
+  ]
+}

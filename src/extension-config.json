@@ -1,0 +1,11 @@
+{
+  "id": "kubohiroyaevents",
+  "slug": "turbowarp-events",
+  "name": "TurboWarp Events",
+  "description": "Send data with symbol events and manage concurrent receivers and subscriptions.",
+  "author": "Hiroya Kubo",
+  "license": "MPL-2.0",
+  "unsandboxed": false,
+  "docsURI": "https://github.com/kubohiroya/turbowarp-events#readme",
+  "blockIconURI": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3Qgd2lkdGg9IjQ4IiBoZWlnaHQ9IjQ4IiByeD0iMTIiIGZpbGw9IiM2RDQyQkQiLz48ZyBzdHJva2U9IndoaXRlIiBmaWxsPSJub25lIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHN0cm9rZS13aWR0aD0iMyI+PHBhdGggZD0iTTI2IDYgMTIgMjZoMTBsLTEgMTYgMTUtMjJIMjVaIi8+PC9nPjwvc3ZnPgo="
+}

@@ -1,0 +1,12 @@
+{
+  "formatVersion": 1,
+  "id": "kubohiroyaevents",
+  "blocks": [
+    {
+      "opcode": "hasProvider",
+      "blockType": "BOOLEAN",
+      "arguments": []
+    }
+  ],
+  "menus": []
+}
