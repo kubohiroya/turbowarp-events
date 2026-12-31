@@ -4,7 +4,7 @@
 
 English | [日本語](README.ja.md)
 
-Send data with symbol events and manage concurrent receivers and subscriptions. This is the development scaffold for [Implementation plan](https://github.com/kubohiroya/turbowarp-events/issues/1). The module now provides the delivery runtime.
+Send data with symbol events and manage concurrent receivers and subscriptions. See the [implementation plan](https://github.com/kubohiroya/turbowarp-events/issues/1). The module now provides the delivery runtime.
 
 ## Current behavior
 
