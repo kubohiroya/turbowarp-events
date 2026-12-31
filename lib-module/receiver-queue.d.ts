@@ -1,3 +1,5 @@
+export declare class ReceiverCancelled extends Error {
+}
 export type Outcome = 'completed' | 'failed' | 'cancelled';
 export type Ticket = {
     accepted: Promise<boolean>;

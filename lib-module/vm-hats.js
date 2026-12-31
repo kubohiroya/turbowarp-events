@@ -1,3 +1,4 @@
+import { ReceiverCancelled } from './receiver-queue.js';
 import { resolve, symbols } from './providers.js';
 /** Index top-level event hats without evaluating a script or restarting an existing thread. */
 export function connectHats(vm, service, opcode) {
@@ -27,7 +28,7 @@ export function connectHats(vm, service, opcode) {
                 context.signal.removeEventListener('abort', abort);
                 detach();
                 if (thread.isKilled)
-                    fail(Error('CANCELLED'));
+                    fail(new ReceiverCancelled());
                 else
                     done();
             };

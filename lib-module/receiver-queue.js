@@ -1,3 +1,6 @@
+// Each receiver owns its queue. Admission and completion are separate promises.
+export class ReceiverCancelled extends Error {
+}
 export function limits(options) {
     const { concurrency = 1, capacity = 32, waiters = 32 } = options;
     if (![concurrency, capacity, waiters].every(Number.isSafeInteger) ||
@@ -88,7 +91,7 @@ export class ReceiverQueue {
         this.active.add(job);
         // Never call a receiver synchronously inside a sender or an input callback.
         void Promise.resolve().then(() => job.controller.signal.aborted ? 'cancelled' : job.run(job))
-            .then(outcome => this.finish(job, outcome), () => this.finish(job, 'failed'));
+            .then(outcome => this.finish(job, outcome), error => this.finish(job, error instanceof ReceiverCancelled ? 'cancelled' : 'failed'));
     }
     finish(job, outcome) {
         if (!this.active.delete(job))

@@ -1,5 +1,6 @@
 import type {Context, EventHost, Target} from './api.js';
 import type {Events, TargetEvents} from './event-runtime.js';
+import {ReceiverCancelled} from './receiver-queue.js';
 import {resolve, symbols} from './providers.js';
 
 type Thread = {isKilled?: boolean};
@@ -42,7 +43,7 @@ export function connectHats(vm: EventVM, service: Events, opcode: (local: string
         if (!running.delete(thread)) return;
         context.signal.removeEventListener('abort', abort);
         detach();
-        if (thread.isKilled) fail(Error('CANCELLED'));
+        if (thread.isKilled) fail(new ReceiverCancelled());
         else done();
       };
       const abort = () => {

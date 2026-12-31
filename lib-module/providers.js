@@ -58,10 +58,11 @@ export function resolve(host, target, event) {
         return error('UNAVAILABLE');
     }
 }
-export async function invoke(calls, handler, owner, context, attach, stop) {
+export async function invoke(calls, handler, origin, owner, context, attach, stop) {
     const { signal, data } = context;
     const source = calls.resolve(handler, owner.id);
-    if (!source)
+    // A legacy name can resolve to a different definition after deletion or a change in scope.
+    if (!source || source.targetId !== origin.targetId || source.blockId !== origin.blockId)
         return 'failed';
     const args = source.parameters && !Object.keys(source.parameters.properties ?? {}).length ? [] : [data];
     if (calls.callResult) {

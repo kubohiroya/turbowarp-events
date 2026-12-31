@@ -1,6 +1,6 @@
 import {EventEmitter} from 'node:events';
 import {expect, it, vi} from 'vitest';
-import {EVENTS_PORT, installEvents, type Context, type Result} from '../src/bundle-module.js';
+import {EVENTS_PORT, eventBlockMetadata, installEvents, type Context, type Result} from '../src/bundle-module.js';
 
 const symbols = Symbol.for('@kubohiroya/turbowarp-named-values/symbols/v1');
 const functions = Symbol.for('@kubohiroya/turbowarp-named-functions/function-calls/v1');
@@ -344,4 +344,121 @@ it('uses the native event detail without taking over the other service or dispat
   ext.dispose();
   events.dispose();
   expect(Reflect.get(host,key)).toBe(native);
+});
+
+it('separates a saved registration site from read-only live subscriptions across projects', async () => {
+  const {host, first, second, events} = setup();
+  const call = vi.fn();
+  const blocks = eventBlockMetadata(op => 'bundle_' + op);
+  const saved = [{opcode:'bundle_subscribe'}, {opcode:'event_whenbroadcastreceived'}];
+  const sites = () => saved.filter(b => blocks.some(info => info.operation === 'subscribe' && info.opcode === b.opcode));
+  expect(blocks.filter(info => info.waitsForCompletion).map(info => info.operation)).toEqual(['sendAndWait']);
+  expect(blocks.filter(info => info.location === 'field').map(info => info.operation)).toEqual(['whenReceived']);
+  expect(second.subscriptions(event)).toMatchObject({code:'UNAVAILABLE'});
+  Reflect.set(host, functions, {resolve: () => ({targetId:'cat',blockId:'fn'}), call});
+  expect(unwrap(second.subscriptions(event))).toEqual([]);
+  expect(second.subscriptions('private')).toMatchObject({code:'OUT_OF_SCOPE'});
+  const listener = vi.fn();
+  const off = events.onChange(listener);
+  const one = unwrap(first.subscribe(event,'fn'));
+  unwrap(second.subscribe(event,'fn'));
+  await Promise.resolve();
+  const both = unwrap(second.subscriptions(event));
+  expect(Object.isFrozen(both)).toBe(true);
+  expect(both).toHaveLength(2);
+  expect(sites()).toHaveLength(1);
+  expect(unwrap(second.receivers(event))).toEqual([]);
+  expect(first.unsubscribe(one.id)).toBe(true);
+  await Promise.resolve();
+  expect(unwrap(first.subscriptions(event))).toHaveLength(1);
+  expect(sites()).toHaveLength(1);
+  expect(both).toHaveLength(2);
+  expect(call).not.toHaveBeenCalled();
+  host.emit('PROJECT_LOADED');
+  await Promise.resolve();
+  expect(listener).toHaveBeenCalledTimes(3);
+  expect(second.subscriptions(event)).toMatchObject({code:'NO_TARGET'});
+  off();
+  off();
+  events.reset();
+  await Promise.resolve();
+  expect(listener).toHaveBeenCalledTimes(3);
+});
+
+it('does not follow a replacement definition or a different owner with the same function name', async () => {
+  const {host, first} = setup();
+  const source = {targetId:'cat', blockId:'hat'};
+  const call = vi.fn();
+  Reflect.set(host, functions, {resolve: () => source, call});
+  unwrap(first.subscribe(event,'name'));
+  source.blockId = 'replacement';
+  expect(unwrap(await first.sendAndWait(event,0)).failed).toBe(1);
+  Object.assign(source, {targetId:'mouse',blockId:'hat'});
+  expect(unwrap(await first.sendAndWait(event,0)).failed).toBe(1);
+  expect(call).not.toHaveBeenCalled();
+});
+
+it('keeps the other subscription live after cancellation and ignores late completions', async () => {
+  const {host, first, second} = setup();
+  const hold = latch();
+  const calls: string[] = [];
+  Reflect.set(host, functions, {
+    resolve: () => ({targetId:'cat', blockId:'fn'}),
+    async call(_: string, args: unknown[], owner: string) {
+      calls.push(owner + args[0]);
+      if (owner === 'cat') await hold.pending;
+    }
+  });
+  const sub = unwrap(first.subscribe(event,'fn'));
+  unwrap(second.subscribe(event,'fn'));
+  const running = second.sendAndWait(event,1);
+  await Promise.resolve();
+  const queued = second.sendAndWait(event,2);
+  expect(first.unsubscribe(sub.id)).toBe(true);
+  for (const sent of await Promise.all([running,queued])) {
+    expect(unwrap(sent)).toMatchObject({accepted:2, completed:1, cancelled:1, failed:0});
+  }
+  hold.release();
+  expect(unwrap(await second.sendAndWait(event,3)).completed).toBe(1);
+  expect(calls).toEqual(['cat1','mouse1','mouse2','mouse3']);
+});
+
+it('keeps ordinary delivery independent of unavailable or private targeted receivers after a restart', async () => {
+  const {host, events, a, b, first, second} = setup();
+  const ordinary = vi.fn();
+  unwrap(second.receive(event,'ordinary',ordinary));
+  expect(await first.deliverTo(b,'private',1)).toMatchObject({code:'OUT_OF_SCOPE'});
+  expect(unwrap(await first.deliverTo(b,event,2)).accepted).toBe(0);
+  expect(unwrap(await first.sendAndWait(event,3)).completed).toBe(1);
+  host.emit('PROJECT_STOP_ALL');
+  const sender = events.forTarget(a);
+  unwrap(events.forTarget(b).receive(event,'ordinary',ordinary));
+  expect(await first.deliverTo(b,event,4)).toMatchObject({code:'NO_TARGET'});
+  expect(unwrap(await sender.sendAndWait(event,5)).completed).toBe(1);
+  expect(ordinary.mock.calls.map(([context]) => context.data)).toEqual([3,5]);
+});
+
+it('limits continuous producer input per receiver and ignores stale completions after restart', async () => {
+  const {host, events, a, first} = setup();
+  const old = latch(), current = latch(), source = {};
+  unwrap(first.bind(source,event));
+  unwrap(first.receive(event,'slow',()=>old.pending,{capacity:2}));
+  let accepted = 0, full = 0;
+  for (let i=0; i<10000; i++) {
+    const result = first.tryEmit(source,i);
+    accepted += result.accepted;
+    full += result.full;
+    if (i % 100 === 0) await Promise.resolve();
+  }
+  expect({accepted,full}).toEqual({accepted:3,full:9997});
+  host.emit('PROJECT_STOP_ALL');
+  const next = events.forTarget(a);
+  unwrap(next.bind(source,event));
+  unwrap(next.receive(event,'slow',()=>current.pending,{capacity:0}));
+  expect(next.tryEmit(source,1).accepted).toBe(1);
+  old.release();
+  await new Promise(resolve => setImmediate(resolve));
+  expect(next.tryEmit(source,2).full).toBe(1);
+  current.release();
+  events.dispose();
 });

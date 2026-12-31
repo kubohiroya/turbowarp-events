@@ -1,5 +1,6 @@
 // Run after building with SCRATCH_VM_PATH, LOADER_DIR and PROVIDERS_DIR set as in README.
 import assert from 'node:assert/strict';
+import {setImmediate} from 'node:timers/promises';
 import {makeVM} from './host.mjs';
 import {env} from 'node:process';
 import {log} from 'node:console';
@@ -21,7 +22,8 @@ for (const enabled of [false, true]) {
   const first = enabled ? createExtension(scratch) : undefined;
   const data = structured(scratch);
   const values = namedValues(scratch);
-  const fn = register(namedFunctions(scratch));
+  const functions = namedFunctions(scratch);
+  const fn = register(functions);
   const native = register(values);
   const ext = first ?? createExtension(scratch);
   const events = register(ext);
@@ -53,8 +55,84 @@ for (const enabled of [false, true]) {
   assert.deepEqual(handlerLog,['new']);
   assert.deepEqual(nativeLog,[42]);
   assert.equal(runtime.threads.length,0);
-  assert.equal(sender.unsubscribe(subscription.value.id),true);
   assert.equal(data.hasStructuredData({NAME:'@event'},{target,thread:{}}),false);
+  // A standard broadcast with the same display name is a separate delivery path.
+  block('standard','event_whenbroadcastreceived',null,'standardLog',fields({BROADCAST_OPTION:'Hit'}));
+  const standardLog = record('standardLog','standard',null,events('eventData'));
+  assert.equal(runtime.startHats('event_whenbroadcastreceived',{BROADCAST_OPTION:'HIT'},target).length,1);
+  await step(4);
+  assert.deepEqual(standardLog,['']);
+  assert.deepEqual(handlerLog,['new']);
+  assert.deepEqual(nativeLog,[42]);
+
+  assert.equal(sender.unsubscribe(subscription.value.id),true);
+
+  // Capture a scope variable through the actual providers, then finish the creating scope.
+  block('scope',native('scope'),null,null,{}, {SUBSTACK:{name:'SUBSTACK',block:'register',shadow:null}});
+  target.blocks.getBlock('scope').mutation = {ids:'["initial"]',names:'["kept"]'};
+  block('register',events('subscribe'),'scope',null,{},{
+    ...literals('register',{EVENT:'a:Hit'}),FUNCTION:{name:'FUNCTION',block:'anonymous',shadow:null}
+  });
+  block('anonymous',fn('anonymousFunction'),'register',null,{},{
+    ...literals('anonymous',{PARAMETERS:''}),SUBSTACK:{name:'SUBSTACK',block:'closureLog',shadow:null}
+  });
+  const closureLog = record('closureLog','anonymous',null,native('scopeVariable'),{},{NAME:'kept'});
+  let current = 'scope';
+  const stackFrame = {};
+  const thread = {target, peekStack:()=>current, stackFrames:[{executionContext:stackFrame}]};
+  const util = {thread, target, stackFrame, startBranch(){}};
+  values.scope({initial:'captured'},util);
+  current = 'anonymous';
+  const handler = functions.anonymousFunction({PARAMETERS:''},util);
+  const handle = ext.subscribe({EVENT:'a:Hit', FUNCTION:handler},util);
+  assert.ok(handle,ext.lastError({},util));
+  current = 'scope';
+  values.scope({},util);
+  const late = sender.sendAndWait('a:Hit','later');
+  // The host runs instant anonymous functions compiled even with the project compiler off.
+  await setImmediate();
+  await step(6);
+  assert.equal((await late).value.completed,1);
+  assert.deepEqual(closureLog,['captured']);
+  assert.deepEqual(standardLog,['']);
+  assert.equal(sender.unsubscribe(handle),true);
+  // The id survives renaming, whereas a legacy name must not switch to a replacement hat.
+  const id = 'a'.repeat(32);
+  const define = (key, name, identity) => {
+    block(key,fn('defineFunctionWithArguments'),null,null);
+    const namedDefinition = {id:identity,name,scope:'sprite',description:'',schema:'{"type":"object","properties":{}}',
+      returns:'',exportAs:'none',runMode:'frames'};
+    target.blocks.getBlock(key).mutation = {blockInfo:{namedDefinition}};
+    return namedDefinition;
+  };
+  const definition = define('original','notify',id);
+  const byId = sender.subscribe('a:Hit',id+':notify');
+  const byName = sender.subscribe('a:Hit','notify');
+  assert.ok(byId.ok && byName.ok);
+  definition.name = 'renamed';
+  define('replacement','notify','b'.repeat(32));
+  const renamed = sender.sendAndWait('a:Hit','after rename');
+  await step(6);
+  const delivery = (await renamed).value;
+  assert.equal(delivery.completed,1);
+  assert.equal(delivery.failed,1);
+  assert.equal(sender.unsubscribe(byId.value.id),true);
+  assert.equal(sender.unsubscribe(byName.value.id),true);
+
+  // A changed display name keeps the id. A new symbol with that display name has no receivers.
+  const symbols = target.extensionStorage.kubohiroyanamedvalues.definitions;
+  const seen = [];
+  const watch = sender.receive('a:Hit','listener',context => {seen.push(context.data);});
+  assert.ok(watch.ok);
+  symbols[0].name = 'Renamed';
+  runtime.emit('PROJECT_CHANGED');
+  assert.equal((await sender.sendAndWait('a:Renamed',1)).value.completed,1);
+  symbols[0] = {...symbols[0],id:'b'};
+  runtime.emit('PROJECT_CHANGED');
+  assert.equal((await sender.sendAndWait('a:Renamed',2)).code,'NOT_FOUND');
+  assert.equal((await sender.sendAndWait('b:Renamed',3)).value.accepted,0);
+  assert.deepEqual(seen,[1]);
+  watch.value();
   ext.dispose();
   vm.quit();
   log('Named data and independent function thread, compiler enabled:',enabled);

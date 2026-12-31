@@ -194,10 +194,10 @@ function resolve(host, target, event) {
 		return error("UNAVAILABLE");
 	}
 }
-async function invoke(calls, handler, owner, context, attach, stop) {
+async function invoke(calls, handler, origin, owner, context, attach, stop) {
 	const { signal, data } = context;
 	const source = calls.resolve(handler, owner.id);
-	if (!source) return "failed";
+	if (!source || source.targetId !== origin.targetId || source.blockId !== origin.blockId) return "failed";
 	const args = source.parameters && !Object.keys(source.parameters.properties ?? {}).length ? [] : [data];
 	if (calls.callResult) {
 		const result = await calls.callResult(handler, args, owner.id, { signal });
@@ -222,6 +222,7 @@ async function invoke(calls, handler, owner, context, attach, stop) {
 	}
 }
 // src/receiver-queue.ts
+var ReceiverCancelled = class extends Error {};
 function limits(options) {
 	const { concurrency = 1, capacity = 32, waiters = 32 } = options;
 	if (![
@@ -306,7 +307,7 @@ var ReceiverQueue = class {
 	}
 	start(job) {
 		this.active.add(job);
-		Promise.resolve().then(() => job.controller.signal.aborted ? "cancelled" : job.run(job)).then((outcome) => this.finish(job, outcome), () => this.finish(job, "failed"));
+		Promise.resolve().then(() => job.controller.signal.aborted ? "cancelled" : job.run(job)).then((outcome) => this.finish(job, outcome), (error) => this.finish(job, error instanceof ReceiverCancelled ? "cancelled" : "failed"));
 	}
 	finish(job, outcome) {
 		if (!this.active.delete(job)) return;
@@ -453,7 +454,7 @@ function installEvents(host) {
 			const symbol = lookup(event);
 			if (!symbol.ok) return symbol;
 			if (dynamic && !functions(host)) return error("UNAVAILABLE");
-			return success([...entries].filter((entry) => matches(entry, symbol.value) && entry.info.kind === "subscription" === dynamic).map((entry) => entry.info));
+			return success(Object.freeze([...entries].filter((entry) => matches(entry, symbol.value) && entry.info.kind === "subscription" === dynamic).map((entry) => entry.info)));
 		}
 		const port = {
 			send: (event, data) => dispatch(event, data, false),
@@ -483,15 +484,22 @@ function installEvents(host) {
 				const calls = functions(host);
 				if (!calls) return error("UNAVAILABLE");
 				if (typeof handler !== "string") return error("INVALID_FUNCTION");
+				let origin;
 				try {
-					if (!calls.resolve(handler, owner.id)) return error("NOT_FOUND");
+					const source = calls.resolve(handler, owner.id);
+					if (!source) return error("NOT_FOUND");
+					const { targetId, blockId } = source;
+					origin = {
+						targetId,
+						blockId
+					};
 				} catch {
 					return error("INVALID_FUNCTION");
 				}
 				const id = "subscription-" + ++sequence;
 				const entry = register(symbol.value, id, "subscription", options, (context) => {
 					if (functions(host) !== calls) return Promise.resolve("cancelled");
-					return invoke(calls, handler, owner, context, (thread) => events.attachContext(thread, context), (thread) => host._stopThread?.(thread));
+					return invoke(calls, handler, origin, owner, context, (thread) => events.attachContext(thread, context), (thread) => host._stopThread?.(thread));
 				});
 				if (!entry.ok) return entry;
 				const key = Array.from(crypto.getRandomValues(/* @__PURE__ */ new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -507,11 +515,11 @@ function installEvents(host) {
 			sources(event) {
 				const symbol = lookup(event);
 				if (!symbol.ok) return symbol;
-				return success([...bindings].filter((b) => b.symbolId === symbol.value && resolve(host, b.owner, { symbolId: b.symbolId }).ok).map((b) => Object.freeze({
+				return success(Object.freeze([...bindings].filter((b) => b.symbolId === symbol.value && resolve(host, b.owner, { symbolId: b.symbolId }).ok).map((b) => Object.freeze({
 					sourceId: b.sourceId,
 					ownerId: b.owner.id,
 					symbolId: b.symbolId
-				})));
+				}))));
 			},
 			bind(source, event) {
 				const symbol = lookup(event);
@@ -689,7 +697,7 @@ function connectHats(vm, service, opcode) {
 				if (!running.delete(thread)) return;
 				context.signal.removeEventListener("abort", abort);
 				detach();
-				if (thread.isKilled) fail(Error("CANCELLED"));
+				if (thread.isKilled) fail(new ReceiverCancelled());
 				else done();
 			};
 			const abort = () => {

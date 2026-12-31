@@ -148,8 +148,8 @@ export function installEvents(host: EventHost): Events {
       const symbol = lookup(event);
       if (!symbol.ok) return symbol;
       if (dynamic && !functions(host)) return error('UNAVAILABLE');
-      return success([...entries].filter(entry => matches(entry, symbol.value) &&
-        (entry.info.kind === 'subscription') === dynamic).map(entry => entry.info));
+      return success(Object.freeze([...entries].filter(entry => matches(entry, symbol.value) &&
+        (entry.info.kind === 'subscription') === dynamic).map(entry => entry.info)));
     }
 
     const port: TargetEvents = {
@@ -180,15 +180,19 @@ export function installEvents(host: EventHost): Events {
         const calls = functions(host);
         if (!calls) return error('UNAVAILABLE');
         if (typeof handler !== 'string') return error('INVALID_FUNCTION');
+        let origin;
         try {
-          if (!calls.resolve(handler, owner.id)) return error('NOT_FOUND');
+          const source = calls.resolve(handler, owner.id);
+          if (!source) return error('NOT_FOUND');
+          const {targetId, blockId} = source;
+          origin = {targetId, blockId};
         } catch {
           return error('INVALID_FUNCTION');
         }
         const id = 'subscription-' + ++sequence;
         const entry = register(symbol.value, id, 'subscription', options, context => {
           if (functions(host) !== calls) return Promise.resolve('cancelled');
-          return invoke(calls, handler, owner, context,
+          return invoke(calls, handler, origin, owner, context,
             thread => events.attachContext(thread, context), thread => host._stopThread?.(thread));
         });
         if (!entry.ok) return entry;
@@ -210,9 +214,9 @@ export function installEvents(host: EventHost): Events {
       sources(event) {
         const symbol = lookup(event);
         if (!symbol.ok) return symbol;
-        return success([...bindings].filter(b => b.symbolId === symbol.value &&
+        return success(Object.freeze([...bindings].filter(b => b.symbolId === symbol.value &&
           resolve(host, b.owner, {symbolId: b.symbolId}).ok).map(b =>
-          Object.freeze({sourceId: b.sourceId, ownerId: b.owner.id, symbolId: b.symbolId})));
+          Object.freeze({sourceId: b.sourceId, ownerId: b.owner.id, symbolId: b.symbolId}))));
       },
       bind(source, event) {
         const symbol = lookup(event);

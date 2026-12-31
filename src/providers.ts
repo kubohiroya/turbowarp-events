@@ -12,8 +12,10 @@ interface Symbols {
   resolve?(input: unknown): (Definition & {scope: string; ownerId: string}) | undefined;
   resolveFor?(input: unknown, request: {use: 'event'; callerTargetId: string}): Result<Definition>;
 }
+type FunctionIdentity = {targetId: string; blockId: string};
+type FunctionSource = FunctionIdentity & {parameters?: {properties?: object}};
 interface Functions {
-  resolve(callee: string, targetId: string): {parameters?: {properties?: object}} | undefined;
+  resolve(callee: string, targetId: string): FunctionSource | undefined;
   call?(callee: string, args: unknown[], targetId: string, options: {onThread(thread: object): void}): Promise<unknown>;
   callResult?(callee: string, args: unknown[], targetId: string, options: {signal: AbortSignal}): Promise<Result<unknown>>;
 }
@@ -70,11 +72,12 @@ export function resolve(host: EventHost, target: Target, event: EventInput): Res
   }
 }
 
-export async function invoke(calls: Functions, handler: string, owner: Target, context: Context,
+export async function invoke(calls: Functions, handler: string, origin: FunctionIdentity, owner: Target, context: Context,
   attach: (thread: object) => () => void, stop?: (thread: object) => void): Promise<Outcome> {
   const {signal, data} = context;
   const source = calls.resolve(handler, owner.id);
-  if (!source) return 'failed';
+  // A legacy name can resolve to a different definition after deletion or a change in scope.
+  if (!source || source.targetId !== origin.targetId || source.blockId !== origin.blockId) return 'failed';
   const args = source.parameters && !Object.keys(source.parameters.properties ?? {}).length ? [] : [data];
   if (calls.callResult) {
     const result = await calls.callResult(handler, args, owner.id, {signal});
