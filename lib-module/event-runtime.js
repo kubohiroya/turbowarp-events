@@ -1,11 +1,15 @@
 import { error, functions, invoke, resolve, success, symbols } from './providers.js';
+import { TargetIndex } from './target-index.js';
 import { limits, ReceiverQueue } from './receiver-queue.js';
 export const EVENTS_PORT = Symbol.for('@kubohiroya/turbowarp-events/events/v1');
 /** Install once per VM. Independent bundles discover the same service via EVENTS_PORT. */
 export function installEvents(host) {
     if (Reflect.has(host, EVENTS_PORT))
         throw new Error('Event provider already installed');
+    const targets = new TargetIndex(host);
     const entries = new Set();
+    const targeted = new Map();
+    let provider = symbols(host);
     const bindings = new Set();
     const ports = new Map();
     const observers = new Set();
@@ -29,22 +33,51 @@ export function installEvents(host) {
         });
     }
     let sequence = 0;
+    let registrationEpoch = 0;
     let disposed = false;
     let resetting = false;
-    function remove(entry) {
-        if (!entries.delete(entry))
-            return false;
-        entry.queue.close();
+    function checkProvider() {
+        const current = symbols(host);
+        if (current === provider)
+            return;
+        provider = current;
         changed();
-        return true;
+        // Preserve host callbacks, but never replay old work under a new authority.
+        for (const bySymbol of targeted.values()) {
+            for (const hats of bySymbol.values()) {
+                for (const entry of hats.values())
+                    entry.queue.cancelAll();
+            }
+        }
     }
     function forTarget(owner) {
         const existing = ports.get(owner);
         if (existing)
             return existing;
-        const live = () => !disposed && !resetting && ports.get(owner) === port && host.targets.includes(owner);
+        const owned = new Set();
+        const outgoing = new Map();
+        const live = () => !disposed && !resetting && ports.get(owner) === port && targets.has(owner);
         function lookup(input) {
-            return live() ? resolve(host, owner, input) : error('NO_TARGET');
+            checkProvider();
+            return live() ? resolve(host, targets, owner, input) : error('NO_TARGET');
+        }
+        function remove(entry) {
+            if (!owned.delete(entry))
+                return false;
+            entries.delete(entry);
+            const { kind, symbolId, receiverId } = entry.info;
+            if (kind === 'targeted') {
+                const bySymbol = targeted.get(owner);
+                const hats = bySymbol.get(symbolId);
+                hats.delete(receiverId);
+                if (!hats.size)
+                    bySymbol.delete(symbolId);
+                if (!bySymbol.size)
+                    targeted.delete(owner);
+            }
+            entry.queue.close();
+            changed();
+            return true;
         }
         function register(symbolId, receiverId, kind, options, handle) {
             const settings = limits(options);
@@ -52,6 +85,16 @@ export function installEvents(host) {
                 return error('INVALID_LIMIT');
             const info = Object.freeze({ symbolId, ownerId: owner.id, receiverId, kind });
             const entry = { owner, info, queue: new ReceiverQueue(settings), handle };
+            if (kind === 'targeted') {
+                const bySymbol = targeted.get(owner) ?? new Map();
+                const hats = bySymbol.get(symbolId) ?? new Map();
+                if (hats.has(receiverId))
+                    return error('DUPLICATE');
+                hats.set(receiverId, entry);
+                bySymbol.set(symbolId, hats);
+                targeted.set(owner, bySymbol);
+            }
+            owned.add(entry);
             entries.add(entry);
             changed();
             return success(entry);
@@ -59,26 +102,44 @@ export function installEvents(host) {
         function matches(entry, symbolId) {
             if (entry.info.symbolId !== symbolId)
                 return false;
-            const resolved = resolve(host, entry.owner, { symbolId });
+            const resolved = resolve(host, targets, entry.owner, { symbolId });
             return resolved.ok && resolved.value === symbolId;
         }
         function candidates(id, target) {
-            return [...entries].filter(entry => matches(entry, id) && (target
-                ? entry.owner === target && entry.info.kind === 'targeted'
-                : entry.info.kind !== 'targeted'));
+            if (target) {
+                // dispatch validated target visibility once for this entire bucket.
+                const hats = targeted.get(target)?.get(id);
+                return hats ? Array.from(hats.values()) : [];
+            }
+            return [...entries].filter(entry => entry.info.kind !== 'targeted' && matches(entry, id));
         }
         function work(entry, deliveryId, data) {
             return (job) => {
                 const symbolId = entry.info.symbolId;
                 // Check both parties again after a capacity wait.
                 const sender = lookup({ symbolId });
-                if (!sender.ok || sender.value !== symbolId || !matches(entry, symbolId))
+                if (!sender.ok || sender.value !== symbolId || !matches(entry, symbolId) ||
+                    job.controller.signal.aborted)
                     return 'cancelled';
                 return entry.handle(Object.freeze({
                     ...entry.info, deliveryId, data, signal: job.controller.signal,
                     sender: Object.freeze(makeSender(entry.owner, job))
                 }));
             };
+        }
+        // Index outgoing work too, so removing a sender never enumerates unrelated receivers.
+        function submit(entry, id, data, caller, wait = false) {
+            const queue = entry.queue;
+            const ticket = queue.submit(port, work(entry, id, data), caller, wait);
+            outgoing.set(queue, (outgoing.get(queue) ?? 0) + 1);
+            void ticket.finished.then(() => {
+                const remaining = outgoing.get(queue) - 1;
+                if (remaining)
+                    outgoing.set(queue, remaining);
+                else
+                    outgoing.delete(queue);
+            });
+            return ticket;
         }
         async function dispatch(event, data, wait, caller, target) {
             if (caller && !caller.queue.active.has(caller))
@@ -87,9 +148,11 @@ export function installEvents(host) {
             if (!symbol.ok)
                 return symbol;
             if (target) {
-                const dest = resolve(host, target, { symbolId: symbol.value });
+                const dest = resolve(host, targets, target, { symbolId: symbol.value });
                 if (!dest.ok)
                     return dest;
+                if (dest.value !== symbol.value)
+                    return error('INVALID_SYMBOL');
             }
             const snapshot = candidates(symbol.value, target);
             for (const { queue } of snapshot) {
@@ -98,7 +161,7 @@ export function installEvents(host) {
                     return error(reason);
             }
             const id = 'delivery-' + ++sequence;
-            const tickets = snapshot.map(entry => entry.queue.submit(port, work(entry, id, data), caller, wait));
+            const tickets = snapshot.map(entry => submit(entry, id, data, caller, wait));
             const admitted = await Promise.all(tickets.map(ticket => ticket.accepted));
             const result = { id, accepted: 0, completed: 0, failed: 0, cancelled: 0 };
             for (const accepted of admitted) {
@@ -133,11 +196,12 @@ export function installEvents(host) {
                 if (!symbol.ok)
                     return symbol;
                 const kind = options.targeted ? 'targeted' : 'hat';
-                for (const entry of entries) {
-                    const { receiverId, symbolId } = entry.info;
-                    if (entry.owner === owner && entry.info.kind === kind && receiverId === blockId &&
-                        symbolId === symbol.value)
-                        return error('DUPLICATE');
+                if (kind === 'hat') {
+                    for (const { info } of owned) {
+                        if (info.kind === kind && info.receiverId === blockId &&
+                            info.symbolId === symbol.value)
+                            return error('DUPLICATE');
+                    }
                 }
                 const entry = register(symbol.value, blockId, kind, options, async (context) => {
                     await receiver(context);
@@ -184,8 +248,8 @@ export function installEvents(host) {
             unsubscribe(id) {
                 if (!live())
                     return false;
-                for (const entry of entries) {
-                    if (entry.owner === owner && entry.info.kind === 'subscription' &&
+                for (const entry of owned) {
+                    if (entry.info.kind === 'subscription' &&
                         entry.subscriptionKey === id)
                         return remove(entry);
                 }
@@ -196,7 +260,7 @@ export function installEvents(host) {
                 if (!symbol.ok)
                     return symbol;
                 return success(Object.freeze([...bindings].filter(b => b.symbolId === symbol.value &&
-                    resolve(host, b.owner, { symbolId: b.symbolId }).ok).map(b => Object.freeze({ sourceId: b.sourceId, ownerId: b.owner.id, symbolId: b.symbolId }))));
+                    resolve(host, targets, b.owner, { symbolId: b.symbolId }).ok).map(b => Object.freeze({ sourceId: b.sourceId, ownerId: b.owner.id, symbolId: b.symbolId }))));
             },
             bind(source, event) {
                 const symbol = lookup(event);
@@ -239,7 +303,7 @@ export function installEvents(host) {
                             result.full++;
                             continue;
                         }
-                        entry.queue.submit(port, work(entry, id, payload));
+                        submit(entry, id, payload);
                         result.accepted++;
                     }
                 }
@@ -249,19 +313,21 @@ export function installEvents(host) {
                 if (ports.get(owner) !== port)
                     return;
                 ports.delete(owner);
+                // Removed clones need no rebinding and must not invalidate surviving hats.
+                if (!resetting && !targets.isRemoved(owner))
+                    registrationEpoch++;
                 for (const binding of bindings)
                     if (binding.owner === owner)
                         binding.release();
-                for (const entry of [...entries]) {
-                    if (entry.owner === owner)
-                        remove(entry);
-                    else if (!resetting)
-                        entry.queue.cancelFrom(port);
-                }
+                for (const entry of owned)
+                    remove(entry);
+                if (!resetting)
+                    for (const queue of outgoing.keys())
+                        queue.cancelFrom(port);
             }
         };
         // Invalidated ports must never gain authority if a target is subsequently added.
-        if (!disposed && !resetting && host.targets.includes(owner)) {
+        if (!disposed && !resetting && targets.has(owner)) {
             ports.set(owner, port);
             dispatchers.set(owner, dispatch);
         }
@@ -279,6 +345,8 @@ export function installEvents(host) {
         if (resetting)
             return;
         resetting = true;
+        registrationEpoch++;
+        targets.reset();
         contexts = new WeakMap();
         changed();
         try {
@@ -289,13 +357,19 @@ export function installEvents(host) {
             resetting = false;
         }
     }
-    const removeTarget = (target) => { if (target)
-        ports.get(target)?.dispose(); };
+    const removeTarget = (target) => {
+        if (!target)
+            return;
+        targets.remove(target);
+        ports.get(target)?.dispose();
+    };
     const listeners = [
-        ['PROJECT_STOP_ALL', reset], ['PROJECT_LOADED', reset], ['targetWasRemoved', removeTarget]
+        ['PROJECT_STOP_ALL', reset], ['PROJECT_LOADED', reset], ['PROJECT_START', reset],
+        ['targetWasRemoved', removeTarget], ['BEFORE_EXECUTE', checkProvider]
     ];
     const events = {
         version: 1, forTarget, reset,
+        get registrationEpoch() { return registrationEpoch; },
         onChange(listener) {
             if (!disposed)
                 observers.add(listener);

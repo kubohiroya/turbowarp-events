@@ -20,8 +20,8 @@ export function functions(host) {
 export function nativeEvent(host, thread) {
     return Reflect.get(host, nativeEventsKey)?.eventOf?.(thread);
 }
-export function resolve(host, target, event) {
-    if (!host.targets.includes(target))
+export function resolve(host, targets, target, event) {
+    if (!targets.has(target))
         return error('NO_TARGET');
     const port = symbols(host);
     if (!port)
@@ -42,9 +42,7 @@ export function resolve(host, target, event) {
             if (!found)
                 return error('NOT_FOUND');
             if (found.scope !== 'global') {
-                const owner = target.isOriginal === false
-                    ? target.sprite && host.targets.find(t => t.isOriginal !== false && t.sprite === target.sprite)
-                    : target;
+                const owner = targets.original(target);
                 if (!owner || found.scope !== 'sprite' || found.ownerId !== owner.id)
                     return error('OUT_OF_SCOPE');
             }

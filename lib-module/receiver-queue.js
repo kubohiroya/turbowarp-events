@@ -110,11 +110,14 @@ export class ReceiverQueue {
     cancelFrom(origin) {
         this.cancel(job => job.origin === origin);
     }
+    cancelAll() {
+        this.cancel(() => true);
+    }
     close() {
         if (this.closed)
             return;
         this.closed = true;
-        this.cancel(() => true);
+        this.cancelAll();
     }
     cancel(matches) {
         const jobs = [...this.active].filter(matches);

@@ -19,7 +19,17 @@ Inside a Named Values receiver, the event data reporter also reads `eventOf(thre
 - The module exports `eventBlockMetadata(projectOpcode?)` for static tools. It describes the saved opcodes, event locations and completion waits. Count saved sites separately from the read-only snapshots returned by `receivers`, `subscriptions` and `sources`.
 - Stopping or replacing the project invalidates target ports. Call `reset()` explicitly if the host has no lifecycle events. Use `dispose()` to remove the service.
 
-The unsandboxed extension installs the VM service. Use an event symbol for the send and receive blocks. Each receive hat has its own concurrency limit and uses the host's thread execution port. The event data reporter reads the current thread, including targeted Actors hats. Outside a receiver it returns an empty string and sets `OUTSIDE_EVENT`. Dynamic function subscriptions can be removed by ID. The host can inspect receiver changes with `onChange`.
+The unsandboxed extension installs the VM service. Use an event symbol for the send and receive blocks. Each receive hat has its own concurrency limit and uses the host's thread execution port. The event data reporter reads the current thread, including targeted Clones hats. Outside a receiver it returns an empty string and sets `OUTSIDE_EVENT`. Dynamic function subscriptions can be removed by ID. The host can inspect receiver changes with `onChange`.
+
+## Targeted delivery
+
+[Events #4](https://github.com/kubohiroya/turbowarp-events/issues/4) indexes dedicated hats by the actual Target object, symbol ID and hat ID. Use `receive(event, blockId, handler, {targeted: true})` and `sender.deliverTo(target, event, data)`. Clones resolves its own references. The sender takes a snapshot in registration order. A valid destination without matching hats accepts zero deliveries. Missing support returns `UNAVAILABLE`. No ordinary hat or subscription is a fallback.
+
+With a stable VM and symbol provider, selecting R matching hats takes O(1 + R) on average. This excludes handler execution, time in queues and the provider’s internal lookup. Each delivery checks permissions for both parties before selection and again for every job at start. Replacing the symbol provider cancels old targeted work when the change is observed on the next step or lookup. The host must release obsolete registrations when editing dedicated hats.
+
+Append new targets to the VM array only once ready. Emit `targetWasRemoved` on deletion and `PROJECT_CHANGED` on block edits. The service indexes appended targets incrementally and rebuilds membership after a replacement, shrink or detected reorder. A host that cannot signal a lifecycle change must call `reset()` and renew its ports and registrations. Use `dispose()` and restore the previous package to roll back. Never redirect individual deliveries to broadcast.
+
+`pnpm test` includes `tests/targeted.test.ts`. With 10, 100 and 1000 targets and two matching hats, it checks six symbol resolutions, at most nine indexed target reads and no unrelated receiver invocations per delivery. It also checks cancellation under saturation, port reset, provider replacement and idle VM steps.
 
 Run `node tests/parallel.vm.mjs` after building with `SCRATCH_VM_PATH` set to the Scratch VM directory and `LOADER_DIR` to the extension loader's `dist/scratch-vm`. It checks parallel scripts, yielding and FIFO with compilation off and on. Saved projects and packaged players still need integration testing.
 
