@@ -26,6 +26,51 @@ for (const enabled of [false, true]) {
   await step(12);
   assert.deepEqual(list,['first','second','third']);
   for (const result of await Promise.all(results)) assert.equal(result.value.completed,1);
+  // Killing one running hat must release only its own binding and count as cancellation.
+  const payload = {items:[1,2]};
+  const cancelled = port.sendAndWait('hit:Hit',payload);
+  const survivor = port.sendAndWait('hit:Hit','survivor');
+  await setImmediate();
+  const [left,right] = rt.threads;
+  const service = rt[EVENTS_PORT];
+  assert.equal(service.contextFor(left).data,payload);
+  assert.throws(()=>{ service.contextFor(left).data = null; },TypeError);
+  rt._stopThread(left);
+  assert.equal(service.contextFor(right).data,'survivor');
+  await step(8);
+  assert.equal((await cancelled).value.cancelled,1);
+  assert.equal((await survivor).value.completed,1);
+  assert.deepEqual(list,['first','second','third','survivor']);
+  assert.equal(service.contextFor(left),undefined);
+  assert.equal(service.contextFor(right),undefined);
+
+  // The second script resumes first, still reading its own binding after the wait.
+  const reversed = ['left','right'].map(value=>port.sendAndWait('hit:Hit',value));
+  await setImmediate();
+  await step(1);
+  assert.equal(rt.threads.length,2);
+  rt.threads.reverse();
+  await step(8);
+  assert.deepEqual(list.slice(-2),['right','left']);
+  for (const result of await Promise.all(reversed)) assert.equal(result.value.completed,1);
+
+  // A full receiver is deleted while another fails and the live hat still runs once per send.
+  const held = port.receive('hit:Hit','held',({signal})=>new Promise(resolve=>{
+    signal.addEventListener('abort',()=>resolve(),{once:true});
+  }),{capacity:0,waiters:1});
+  assert.ok(held.ok);
+  const broken = port.receive('hit:Hit','broken',()=>{ throw Error('receiver failure'); });
+  assert.ok(broken.ok);
+  const first = port.sendAndWait('hit:Hit','one');
+  await setImmediate();
+  const second = port.sendAndWait('hit:Hit','two');
+  await step(6);
+  held.value();
+  const deliveries = await Promise.all([first,second]);
+  assert.deepEqual(deliveries.map(({value:{accepted,completed,cancelled,failed}}) =>
+    [accepted,completed,cancelled,failed]),[[3,1,1,1],[2,1,1,1]]);
+  assert.deepEqual(list.slice(-2),['one','two']);
+  broken.value();
   extension.dispose();
   vm.quit();
   log('Concurrent event hats with a wait and FIFO, compiler enabled:', enabled);

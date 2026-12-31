@@ -24,12 +24,17 @@ interface Symbols {
         callerTargetId: string;
     }): Result<Definition>;
 }
+type FunctionIdentity = {
+    targetId: string;
+    blockId: string;
+};
+type FunctionSource = FunctionIdentity & {
+    parameters?: {
+        properties?: object;
+    };
+};
 interface Functions {
-    resolve(callee: string, targetId: string): {
-        parameters?: {
-            properties?: object;
-        };
-    } | undefined;
+    resolve(callee: string, targetId: string): FunctionSource | undefined;
     call?(callee: string, args: unknown[], targetId: string, options: {
         onThread(thread: object): void;
     }): Promise<unknown>;
@@ -51,5 +56,5 @@ export declare function nativeEvent(host: EventHost, thread: object): {
     detail: unknown;
 } | undefined;
 export declare function resolve(host: EventHost, target: Target, event: EventInput): Result<string>;
-export declare function invoke(calls: Functions, handler: string, owner: Target, context: Context, attach: (thread: object) => () => void, stop?: (thread: object) => void): Promise<Outcome>;
+export declare function invoke(calls: Functions, handler: string, origin: FunctionIdentity, owner: Target, context: Context, attach: (thread: object) => () => void, stop?: (thread: object) => void): Promise<Outcome>;
 export {};
