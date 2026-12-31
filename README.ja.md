@@ -25,6 +25,8 @@ Named Values の受信中は、この拡張の受信データブロックも `ev
 
 [Events #4](https://github.com/kubohiroya/turbowarp-events/issues/4) では、実行個体の実体、シンボルID、ハットIDの順で専用ハットを索引化しました。`receive(event, blockId, handler, {targeted: true})` で登録し、`sender.deliverTo(target, event, data)` で指定個体に届けます。参照の解決は Clones が担当します。送信時に登録順で候補を確定し、有効な宛先の受信先がない場合は受理0件、提供者がない場合は `UNAVAILABLE` を返します。通常ハットや動的購読へは転送しません。
 
+ホストが VM の `EVENTS_PORT` を外すか差し替えると、元のサービスは次のステップ・照会・送信時に個別配送の実行と待機を中断します。サービスの `capabilities().targeted` は偽になり、取り外す前に取得したポートでも、新規の専用受信登録と個別送信は `UNAVAILABLE` を返します。シンボル提供者が残っていれば、元のサービス内での通常配送は継続できます。作品切替や全停止の後はポートを再取得し、受信先を再登録してください。
+
 VMとシンボル提供者が安定しているとき、該当ハットR件の選択は平均 O(1 + R) です。受信処理の実行時間、待機時間、提供者内部の探索は別に扱います。送信元と宛先の公開範囲は候補選択前と各ジョブの起動時に確認します。シンボル提供者の交換を次のステップまたは照会で検出すると、古い個別配送を中断します。専用ハットの編集時は登録元が古い登録を解除してください。
 
 ホストは追加可能な状態になった個体をVMの配列末尾に加え、削除時に `targetWasRemoved`、ブロック編集時に `PROJECT_CHANGED` を通知します。追加は差分を取り込み、配列の置換・短縮・並べ替えの検出時には生存索引を再構築します。実行状態の変更を通知できないホストでは `reset()` 後にポートと受信先を再登録してください。切り戻す場合は `dispose()` で解除して従来版を使い、個別配送を全体送信に変換しないでください。
@@ -32,6 +34,8 @@ VMとシンボル提供者が安定しているとき、該当ハットR件の�
 `pnpm test` の `tests/targeted.test.ts` は、個体数10・100・1000、該当ハット2件で、1回の配送あたりシンボル解決6回、配列の添字読み取り9回以下、無関係な受信先の起動0件を確認します。満杯時の取消、ポート再取得、提供者交換、待機中のVMの挙動も検査します。
 
 ビルド後、`SCRATCH_VM_PATH` に Scratch VM のディレクトリ、`LOADER_DIR` に拡張ローダーの `dist/scratch-vm` を指定して `node tests/parallel.vm.mjs` を実行します。コンパイラー有効・無効の両方で並行受信、待機、先入れ先出しを検証します。作品の保存と配布先の検証は後続です。
+
+同じ環境で `node tests/targeted.vm.mjs` を実行します。[#462](https://github.com/kubohiroya/turbowarp-plus-packages/issues/462) では Scratch VM 2.1.46（`87679cf`）と Extension Loader `2930cec` の組み合わせで、コンパイラーの両設定で確認しました。原本とクローン2体のうち指定個体だけが1回受信し、個別配送の接続を外しても通常配送と標準メッセージはそれぞれ3体に1回ずつ届きます。再実行と満杯待ち中の作品切替では古い送信元が失効し、待機中の個別配送は次の作品に届きません。シンボルと専用ハットの登録は試験用ホストが担当します。Clones との結合は [#467](https://github.com/kubohiroya/turbowarp-plus-packages/issues/467)、製品上の確認は [#447](https://github.com/kubohiroya/turbowarp-plus-packages/issues/447) で扱います。
 
 さらに `PROVIDERS_DIR` に、ビルド済みの `named-values`、`named-functions`、`structured-data` を含む親ディレクトリを指定し、`node tests/providers.vm.mjs` で双方の受信データと配送の独立性を確認します。
 

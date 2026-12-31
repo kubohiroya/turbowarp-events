@@ -48,7 +48,7 @@ export function installEvents(host: EventHost): Events {
   const targets = new TargetIndex(host);
   const entries = new Set<Entry>();
   const targeted = new Map<Target, Map<string, Map<string, Entry>>>();
-  let provider = symbols(host);
+  let targetedProvider = symbols(host);
   const bindings = new Set<Binding>();
   const ports = new Map<Target, TargetEvents>();
   const observers = new Set<() => void>();
@@ -72,9 +72,10 @@ export function installEvents(host: EventHost): Events {
   let resetting = false;
 
   function checkProvider() {
-    const current = symbols(host);
-    if (current === provider) return;
-    provider = current;
+    // Cached ports may outlive the VM's link to this service. Local sends still work.
+    const current = Reflect.get(host, EVENTS_PORT) === events ? symbols(host) : undefined;
+    if (current === targetedProvider) return;
+    targetedProvider = current;
     changed();
     // Preserve host callbacks, but never replay old work under a new authority.
     for (const bySymbol of targeted.values()) {
@@ -179,6 +180,7 @@ export function installEvents(host: EventHost): Events {
       const symbol = lookup(event);
       if (!symbol.ok) return symbol;
       if (target) {
+        if (!targetedProvider) return error('UNAVAILABLE');
         const dest = resolve(host, targets, target, {symbolId: symbol.value});
         if (!dest.ok) return dest;
         if (dest.value !== symbol.value) return error('INVALID_SYMBOL');
@@ -219,6 +221,7 @@ export function installEvents(host: EventHost): Events {
       receive(event, blockId, receiver, options = {}) {
         const symbol = lookup(event);
         if (!symbol.ok) return symbol;
+        if (options.targeted && !targetedProvider) return error('UNAVAILABLE');
         const kind = options.targeted ? 'targeted' : 'hat';
         if (kind === 'hat') {
           for (const {info} of owned) {
@@ -382,8 +385,9 @@ export function installEvents(host: EventHost): Events {
       return context?.signal.aborted ? undefined : context;
     },
     capabilities() {
+      checkProvider();
       const events = !disposed && !!symbols(host);
-      return {events, targeted: events, dynamicSubscription: events && !!functions(host)};
+      return {events, targeted: events && !!targetedProvider, dynamicSubscription: events && !!functions(host)};
     },
     dispose() {
       if (disposed) return;

@@ -23,7 +23,7 @@ export function makeVM(enabled) {
   const sprite = new Sprite(blocks, runtime);
   sprite.name = 'Cat';
   const target = sprite.createClone();
-  runtime.targets.push(target);
+  runtime.addTarget(target);
   runtime.setEditingTarget(target);
   const scratch = {
     vm, extensions: {unsandboxed: true, register(){}}, BlockType: source('extension-support/block-type'),
@@ -34,8 +34,19 @@ export function makeVM(enabled) {
     vm.extensionManager._loadedExtensions.set(ext.getInfo().id, registration);
     return name => ext.getInfo().id + '_' + name;
   };
+  const step = async ticks => {
+    for (let i = 0; i < ticks; i++) {
+      runtime._step();
+      await setImmediate();
+      assert(runtime.threads.every(t=>!!t.isCompiled===enabled));
+    }
+  };
+  return {vm,runtime,scratch,target,register,step,...scriptsFor(target)};
+}
+
+export function scriptsFor(target) {
   const block = (id, opcode, parent, next, fields = {}, inputs = {}, shadow = false) =>
-    blocks.createBlock({id, opcode, parent, next, fields, inputs, topLevel: !parent, shadow, x: 0, y: 0});
+    target.blocks.createBlock({id, opcode, parent, next, fields, inputs, topLevel: !parent, shadow, x: 0, y: 0});
   const literals = (parent, values) => Object.fromEntries(Object.entries(values).map(([name, value]) => {
     const id = parent + '-' + name;
     block(id, 'text', parent, null, {TEXT: {name: 'TEXT', value}}, {}, true);
@@ -50,12 +61,5 @@ export function makeVM(enabled) {
     block(value, reporter, id, null, fields(menu), literals(value, args));
     return target.variables[id].value;
   };
-  const step = async ticks => {
-    for (let i = 0; i < ticks; i++) {
-      runtime._step();
-      await setImmediate();
-      assert(runtime.threads.every(t=>!!t.isCompiled===enabled));
-    }
-  };
-  return {vm,runtime,scratch,target,register,block,literals,fields,record,step};
+  return {block,literals,fields,record};
 }

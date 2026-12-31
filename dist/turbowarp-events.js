@@ -405,7 +405,7 @@ function installEvents(host) {
 	const targets = new TargetIndex(host);
 	const entries = /* @__PURE__ */ new Set();
 	const targeted = /* @__PURE__ */ new Map();
-	let provider = symbols(host);
+	let targetedProvider = symbols(host);
 	const bindings = /* @__PURE__ */ new Set();
 	const ports = /* @__PURE__ */ new Map();
 	const observers = /* @__PURE__ */ new Set();
@@ -429,9 +429,9 @@ function installEvents(host) {
 	let disposed = false;
 	let resetting = false;
 	function checkProvider() {
-		const current = symbols(host);
-		if (current === provider) return;
-		provider = current;
+		const current = Reflect.get(host, EVENTS_PORT) === events ? symbols(host) : void 0;
+		if (current === targetedProvider) return;
+		targetedProvider = current;
 		changed();
 		for (const bySymbol of targeted.values()) for (const hats of bySymbol.values()) for (const entry of hats.values()) entry.queue.cancelAll();
 	}
@@ -529,6 +529,7 @@ function installEvents(host) {
 			const symbol = lookup(event);
 			if (!symbol.ok) return symbol;
 			if (target) {
+				if (!targetedProvider) return error("UNAVAILABLE");
 				const dest = resolve(host, targets, target, { symbolId: symbol.value });
 				if (!dest.ok) return dest;
 				if (dest.value !== symbol.value) return error("INVALID_SYMBOL");
@@ -568,6 +569,7 @@ function installEvents(host) {
 			receive(event, blockId, receiver, options = {}) {
 				const symbol = lookup(event);
 				if (!symbol.ok) return symbol;
+				if (options.targeted && !targetedProvider) return error("UNAVAILABLE");
 				const kind = options.targeted ? "targeted" : "hat";
 				if (kind === "hat") {
 					for (const { info } of owned) if (info.kind === kind && info.receiverId === blockId && info.symbolId === symbol.value) return error("DUPLICATE");
@@ -754,10 +756,11 @@ function installEvents(host) {
 			return context?.signal.aborted ? void 0 : context;
 		},
 		capabilities() {
+			checkProvider();
 			const events = !disposed && !!symbols(host);
 			return {
 				events,
-				targeted: events,
+				targeted: events && !!targetedProvider,
 				dynamicSubscription: events && !!functions(host)
 			};
 		},
