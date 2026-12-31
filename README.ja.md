@@ -4,11 +4,13 @@
 
 [English](README.md) | 日本語
 
-シンボルを使ったデータ付きイベントの送受信、並行受信、動的購読を扱います。 [実装計画](https://github.com/kubohiroya/turbowarp-events/issues/1) に沿って、最初にモジュール版の配送処理を提供します。
+シンボルを使ったデータ付きイベントの送受信、並行受信、動的購読を扱います。
+
+単体版 `dist/turbowarp-events.js` はサンドボックス外で実行します。カタログには Named Values を依存先として指定しています。シンボルを使うには同じ作品で Named Values を読み込んでください。関数を購読させる場合は Named Functions も追加します。作品に保存する拡張 ID は `kubohiroyaevents` です。
 
 ## 現在の動作
 
-`installEvents(runtime)` が VM ごとに配送処理を登録します。Named Values 0.6.0 の `symbols/v1.resolve` で ID を解決し、用途とスプライトの公開範囲を確認します。関数購読は Named Functions 0.29.1 の `call` と `onThread` で受信データを実行スレッドに結び付けます。引数なしの関数にも対応し、引数があれば配列も1引数として渡します。開発版の `resolveFor` と `callResult` がある場合はそれぞれの検証結果を優先します。
+`installEvents(runtime)` が VM ごとに配送処理を登録します。Named Values 0.7.1 の `symbols/v1.resolve` で ID を解決し、用途とスプライトの公開範囲を確認します。関数購読は Named Functions 0.29.1 の `call` と `onThread` で受信データを実行スレッドに結び付けます。引数なしの関数にも対応し、引数があれば配列も1引数として渡します。開発版の `resolveFor` と `callResult` がある場合はそれぞれの検証結果を優先します。
 
 Named Values の受信中は、この拡張の受信データブロックも `eventOf(thread).detail` を参照できます。Structured Data 0.19.0 の `@event` は Named Values が配送したイベント全体を指します。この拡張の送信はこの拡張の受信先だけに届きます。両方の送信処理を自動で呼ばず、他の拡張が管理する受信データを上書きしません。
 
@@ -33,9 +35,9 @@ VMとシンボル提供者が安定しているとき、該当ハットR件の�
 
 `pnpm test` の `tests/targeted.test.ts` は、個体数10・100・1000、該当ハット2件で、1回の配送あたりシンボル解決6回、配列の添字読み取り9回以下、無関係な受信先の起動0件を確認します。満杯時の取消、ポート再取得、提供者交換、待機中のVMの挙動も検査します。
 
-ビルド後、`SCRATCH_VM_PATH` に Scratch VM のディレクトリ、`LOADER_DIR` に拡張ローダーの `dist/scratch-vm` を指定して `node tests/parallel.vm.mjs` を実行します。コンパイラー有効・無効の両方で並行受信、待機、先入れ先出しを検証します。作品の保存と配布先の検証は後続です。
+ビルド後、`SCRATCH_VM_PATH` に Scratch VM のディレクトリ、`LOADER_DIR` に拡張ローダーの `dist/scratch-vm` を指定して `node tests/parallel.vm.mjs` を実行します。コンパイラー有効・無効の両方で並行受信、待機、先入れ先出しを検証します。
 
-同じ環境で `node tests/targeted.vm.mjs` を実行します。[#462](https://github.com/kubohiroya/turbowarp-plus-packages/issues/462) では Scratch VM 2.1.46（`87679cf`）と Extension Loader `2930cec` の組み合わせで、コンパイラーの両設定で確認しました。原本とクローン2体のうち指定個体だけが1回受信し、個別配送の接続を外しても通常配送と標準メッセージはそれぞれ3体に1回ずつ届きます。再実行と満杯待ち中の作品切替では古い送信元が失効し、待機中の個別配送は次の作品に届きません。シンボルと専用ハットの登録は試験用ホストが担当します。Clones との結合は [#467](https://github.com/kubohiroya/turbowarp-plus-packages/issues/467)、製品上の確認は [#447](https://github.com/kubohiroya/turbowarp-plus-packages/issues/447) で扱います。
+同じ環境で `node tests/targeted.vm.mjs` を実行します。[#462](https://github.com/kubohiroya/turbowarp-plus-packages/issues/462) では Scratch VM 2.1.46（`87679cf`）と Extension Loader `c3b8939` の組み合わせで、コンパイラーの両設定で確認しました。原本とクローン2体のうち指定個体だけが1回受信し、個別配送の接続を外しても通常配送と標準メッセージはそれぞれ3体に1回ずつ届きます。再実行と満杯待ち中の作品切替では古い送信元が失効し、待機中の個別配送は次の作品に届きません。シンボルと専用ハットの登録は試験用ホストが担当します。Clones との結合は [#467](https://github.com/kubohiroya/turbowarp-plus-packages/issues/467)、製品上の確認は [#447](https://github.com/kubohiroya/turbowarp-plus-packages/issues/447) で扱います。
 
 さらに `PROVIDERS_DIR` に、ビルド済みの `named-values`、`named-functions`、`structured-data` を含む親ディレクトリを指定し、`node tests/providers.vm.mjs` で双方の受信データと配送の独立性を確認します。
 
@@ -48,6 +50,10 @@ pnpm install --frozen-lockfile
 pnpm build
 pnpm check
 ```
+
+配布前に `pnpm release:archive` で ZIP、`npm pack --ignore-scripts` で npm 用アーカイブをローカルに作成できます。公開は版と一致するタグと npm 側の公開設定を別途用意してから行います。
+
+単体版の検証では、[共通試験](https://github.com/kubohiroya/turbowarp-plus-packages/issues/447) のローカルカタログから導入し、SB3 の保存・再読込と Plus Packager のオフライン HTML を確認しました。公開カタログ経由の確認は配布版の固定後に行います。
 
 ## ホストへの接続例
 

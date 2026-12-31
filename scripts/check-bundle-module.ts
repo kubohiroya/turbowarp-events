@@ -54,6 +54,12 @@ assert.equal(bundleModuleMetadata.id, ${JSON.stringify(settings.id)});
 assert.equal(bundleModuleMetadata.unsandboxed, ${JSON.stringify(settings.unsandboxed ? 'required' : 'not-needed')});
 const require = createRequire(import.meta.url);
 const classic = readFileSync(require.resolve(${JSON.stringify(standalone)}), 'utf8');
+assert.equal(bundleModuleMetadata.unsandboxed, 'required');
+assert.ok(classic.split('\\n').includes('// Unsandboxed: required'));
+assert.throws(() => runInNewContext(classic, {
+  Scratch: {...scratch, extensions: {...scratch.extensions, unsandboxed: false}}
+}), /must run unsandboxed/);
+assert.equal(registrations.length, 0);
 runInNewContext(classic, {Scratch: scratch});
 assert.equal(registrations.length, 1);
 assert.equal(JSON.stringify(registrations[0].getInfo()), JSON.stringify(instance.getInfo()));

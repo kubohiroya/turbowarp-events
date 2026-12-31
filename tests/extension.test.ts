@@ -32,6 +32,15 @@ describe('Events', () => {
     expect(instance.hasProvider()).toBe(false);
   });
 
+  it.each(['en', 'ja'])('preserves saved opcodes and argument names (%s)', language => {
+    const {blocks} = createExtension(host(language)).getInfo();
+    const signatures = blocks.map(block => [block.opcode, ...Object.keys(block.arguments).sort()].join(' '));
+    expect(signatures.sort()).toEqual([
+      'eventData', 'hasProvider', 'lastError', 'send DATA EVENT', 'sendAndWait DATA EVENT',
+      'subscribe EVENT FUNCTION', 'unsubscribe HANDLE', 'whenReceived EVENT N'
+    ]);
+  });
+
   it('keeps provider state per instance and never calls it during inspection', () => {
     const provider = new Proxy({} as EventPort, {get() { throw Error('unexpected provider access'); }});
     const scratch = host('ja-JP');

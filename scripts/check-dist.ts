@@ -26,6 +26,9 @@ const bundles = files.filter(file => file.endsWith('.js'));
 const [bundleFile] = bundles;
 ok(bundleFile && bundles.length === 1, 'Expected one extension bundle');
 deepStrictEqual(bundleFile, `${settings.slug}.js`);
+deepStrictEqual(metadata.turbowarpExtension.catalog, [
+  {artifact: `dist/${bundleFile}`, dependencies: ['kubohiroyanamedvalues']}
+]);
 const bundleBytes = await readFile(new URL(bundleFile, dist));
 await verifyExtensionDistribution(distribution, {bundle: bundleBytes, api: manifest});
 deepStrictEqual(JSON.parse(descriptor), {

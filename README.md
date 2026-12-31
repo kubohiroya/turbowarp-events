@@ -4,11 +4,13 @@
 
 English | [日本語](README.ja.md)
 
-Send data with symbol events and manage concurrent receivers and subscriptions. See the [implementation plan](https://github.com/kubohiroya/turbowarp-events/issues/1). The module now provides the delivery runtime.
+Send data with symbol events and manage concurrent receivers and subscriptions.
+
+The standalone bundle `dist/turbowarp-events.js` runs unsandboxed. The catalog declaration requires Named Values. Load it in the same project for event symbols. Add Named Functions for function subscriptions. Projects store the extension ID `kubohiroyaevents`.
 
 ## Current behavior
 
-`installEvents(runtime)` installs one service per VM. Named Values 0.6.0 resolves IDs through `symbols/v1.resolve`. The adapter verifies use and visibility for the calling sprite. Function subscriptions use `call` with `onThread` in Named Functions 0.29.1 to bind data to the execution thread. Zero-argument handlers get no arguments. Other handlers receive one argument even for arrays. Development providers with `resolveFor` or `callResult` retain their typed results.
+`installEvents(runtime)` installs one service per VM. Named Values 0.7.1 resolves IDs through `symbols/v1.resolve`. The adapter verifies use and visibility for the calling sprite. Function subscriptions use `call` with `onThread` in Named Functions 0.29.1 to bind data to the execution thread. Zero-argument handlers get no arguments. Other handlers receive one argument even for arrays. Development providers with `resolveFor` or `callResult` retain their typed results.
 
 Inside a Named Values receiver, the event data reporter also reads `eventOf(thread).detail`. Structured Data 0.19.0 exposes the full Named Values event as `@event`. Sends from this extension reach its own receivers only. Neither service forwards messages to the other or takes over the other service's context.
 
@@ -33,9 +35,9 @@ Append new targets to the VM array only once ready. Emit `targetWasRemoved` on d
 
 `pnpm test` includes `tests/targeted.test.ts`. With 10, 100 and 1000 targets and two matching hats, it checks six symbol resolutions, at most nine indexed target reads and no unrelated receiver invocations per delivery. It also checks cancellation under saturation, port reset, provider replacement and idle VM steps.
 
-Run `node tests/parallel.vm.mjs` after building with `SCRATCH_VM_PATH` set to the Scratch VM directory and `LOADER_DIR` to the extension loader's `dist/scratch-vm`. It checks parallel scripts, yielding and FIFO with compilation off and on. Saved projects and packaged players still need integration testing.
+Run `node tests/parallel.vm.mjs` after building with `SCRATCH_VM_PATH` set to the Scratch VM directory and `LOADER_DIR` to the extension loader's `dist/scratch-vm`. It checks parallel scripts, yielding and FIFO with compilation off and on.
 
-Run `node tests/targeted.vm.mjs` with the same settings. For [#462](https://github.com/kubohiroya/turbowarp-plus-packages/issues/462) both compiler modes passed with Scratch VM 2.1.46 (`87679cf`) and Extension Loader `2930cec`. Only the addressed clone receives the data once. After detaching the service, ordinary delivery and standard broadcasts still reach the original and both clones once each. Restart and project replacement invalidate old senders, and a blocked delivery cannot cross into the new project. The test host supplies symbols and registers the dedicated scripts. [#467](https://github.com/kubohiroya/turbowarp-plus-packages/issues/467) covers Clones integration and [#447](https://github.com/kubohiroya/turbowarp-plus-packages/issues/447) tracks product verification.
+Run `node tests/targeted.vm.mjs` with the same settings. For [#462](https://github.com/kubohiroya/turbowarp-plus-packages/issues/462) both compiler modes passed with Scratch VM 2.1.46 (`87679cf`) and Extension Loader `c3b8939`. Only the addressed clone receives the data once. After detaching the service, ordinary delivery and standard broadcasts still reach the original and both clones once each. Restart and project replacement invalidate old senders, and a blocked delivery cannot cross into the new project. The test host supplies symbols and registers the dedicated scripts. [#467](https://github.com/kubohiroya/turbowarp-plus-packages/issues/467) covers Clones integration and [#447](https://github.com/kubohiroya/turbowarp-plus-packages/issues/447) tracks product verification.
 
 To check both delivery paths, also set `PROVIDERS_DIR` to a directory containing the built packages as `named-values`, `named-functions` and `structured-data` and run `node tests/providers.vm.mjs`.
 
@@ -48,6 +50,10 @@ pnpm install --frozen-lockfile
 pnpm build
 pnpm check
 ```
+
+Use `pnpm release:archive` for the ZIP and `npm pack --ignore-scripts` for the npm archive. Both commands work locally. Release automation requires a matching version tag and npm publishing configuration.
+
+The [compatibility suite](https://github.com/kubohiroya/turbowarp-plus-packages/issues/447) verified SB3 round trips and Plus Packager offline HTML with a local catalog. Repeat the checks through the public catalog after pinning the released versions.
 
 ## Host integration
 
