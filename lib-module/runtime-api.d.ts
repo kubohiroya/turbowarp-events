@@ -11,11 +11,20 @@ export interface ScratchTranslate {
     }, placeholders?: Record<string, string | number>): string;
 }
 export interface ScratchApi {
+    vm?: {
+        runtime: import('./vm-hats.js').EventVM;
+        editingTarget?: {
+            id: string;
+        };
+    };
     extensions: {
+        projectOpcode?(opcode: string): string;
         unsandboxed: boolean;
         register(extension: TurboWarpExtension): void;
     };
-    BlockType: Record<'COMMAND' | 'REPORTER' | 'BOOLEAN' | 'HAT', string>;
+    BlockType: Record<'COMMAND' | 'REPORTER' | 'BOOLEAN' | 'HAT', string> & {
+        EVENT?: string;
+    };
     ArgumentType: Record<'STRING' | 'NUMBER' | 'BOOLEAN', string>;
     Cast: {
         toString(value: unknown): string;

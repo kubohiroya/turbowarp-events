@@ -3,10 +3,104 @@
   "id": "kubohiroyaevents",
   "blocks": [
     {
+      "opcode": "eventData",
+      "blockType": "REPORTER",
+      "arguments": []
+    },
+    {
       "opcode": "hasProvider",
       "blockType": "BOOLEAN",
       "arguments": []
+    },
+    {
+      "opcode": "lastError",
+      "blockType": "REPORTER",
+      "arguments": []
+    },
+    {
+      "opcode": "send",
+      "blockType": "COMMAND",
+      "arguments": [
+        {
+          "id": "DATA",
+          "type": "STRING"
+        },
+        {
+          "id": "EVENT",
+          "type": "STRING",
+          "menu": "events"
+        }
+      ]
+    },
+    {
+      "opcode": "sendAndWait",
+      "blockType": "COMMAND",
+      "arguments": [
+        {
+          "id": "DATA",
+          "type": "STRING"
+        },
+        {
+          "id": "EVENT",
+          "type": "STRING",
+          "menu": "events"
+        }
+      ]
+    },
+    {
+      "opcode": "subscribe",
+      "blockType": "REPORTER",
+      "arguments": [
+        {
+          "id": "EVENT",
+          "type": "STRING",
+          "menu": "events"
+        },
+        {
+          "id": "FUNCTION",
+          "type": "STRING"
+        }
+      ]
+    },
+    {
+      "opcode": "unsubscribe",
+      "blockType": "COMMAND",
+      "arguments": [
+        {
+          "id": "HANDLE",
+          "type": "STRING"
+        }
+      ]
+    },
+    {
+      "opcode": "whenReceived",
+      "blockType": "EVENT",
+      "arguments": [
+        {
+          "id": "EVENT",
+          "type": "STRING",
+          "menu": "received"
+        },
+        {
+          "id": "N",
+          "type": "STRING",
+          "menu": "limits"
+        }
+      ]
     }
   ],
-  "menus": []
+  "menus": [
+    {
+      "id": "events",
+      "acceptReporters": true
+    },
+    {
+      "id": "limits",
+      "acceptReporters": false
+    },
+    {
+      "id": "received",
+      "acceptReporters": false
+    }
+  ]
 }
