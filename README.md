@@ -10,7 +10,7 @@ The standalone bundle `dist/turbowarp-events.js` runs unsandboxed. The catalog d
 
 ## Current behavior
 
-`installEvents(runtime)` installs one service per VM. Named Values 0.7.1 resolves IDs through `symbols/v1.resolve`. The adapter verifies use and visibility for the calling sprite. Function subscriptions use `call` with `onThread` in Named Functions 0.29.1 to bind data to the execution thread. Zero-argument handlers get no arguments. Other handlers receive one argument even for arrays. Development providers with `resolveFor` or `callResult` retain their typed results.
+`installEvents(runtime)` installs one service per VM. Named Values 0.11.0 checks symbol use and visibility through `symbols/v1.resolveFor`. Older providers with only `resolve` use the adapter's checks. Named Functions 0.30.0 starts each subscription with `callResult` and an abort signal. The adapter also supports `call` in 0.29.1. Both paths use `onThread` to bind event data to the handler before the first block runs and release it when the call ends. Zero-argument handlers get no arguments. Other handlers receive one argument even for arrays.
 
 Inside a Named Values receiver, the event data reporter also reads `eventOf(thread).detail`. Structured Data 0.19.0 exposes the full Named Values event as `@event`. Sends from this extension reach its own receivers only. Neither service forwards messages to the other or takes over the other service's context.
 
@@ -39,7 +39,9 @@ Run `node tests/parallel.vm.mjs` after building with `SCRATCH_VM_PATH` set to th
 
 Run `node tests/targeted.vm.mjs` with the same settings. For [#462](https://github.com/kubohiroya/turbowarp-plus-packages/issues/462) both compiler modes passed with Scratch VM 2.1.46 (`87679cf`) and Extension Loader `c3b8939`. Only the addressed clone receives the data once. After detaching the service, ordinary delivery and standard broadcasts still reach the original and both clones once each. Restart and project replacement invalidate old senders, and a blocked delivery cannot cross into the new project. The test host supplies symbols and registers the dedicated scripts. [#467](https://github.com/kubohiroya/turbowarp-plus-packages/issues/467) covers Clones integration and [#447](https://github.com/kubohiroya/turbowarp-plus-packages/issues/447) tracks product verification.
 
-To check both delivery paths, also set `PROVIDERS_DIR` to a directory containing the built packages as `named-values`, `named-functions` and `structured-data` and run `node tests/providers.vm.mjs`.
+To check both delivery paths, also set `PROVIDERS_DIR` to a directory containing the built packages as `named-values`, `named-functions` and `structured-data` and run `node tests/providers.vm.mjs`. The test also checks concurrent subscriptions on two clones, cancelling queued deliveries, and removing a clone during a call.
+
+Use the same paths and run `node --expose-gc tests/load.vm.mjs 500` for a load test with Named Values. The last argument sets the number of measured batches. Each batch sends three events to two hats on each of eight instances. After 20 warm-up batches the script reports the change in heap used after garbage collection and the median and 95th percentile batch time including VM steps and assertions. These figures depend on the host. The script checks FIFO, individual and global stops, standard broadcasts and restart with the compiler off and on.
 
 ## Build and test
 

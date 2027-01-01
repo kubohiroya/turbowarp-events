@@ -37,7 +37,7 @@ export function resolve(host, targets, target, event) {
             symbol = result.value;
         }
         else {
-            // The published resolve() finds a definition by ID but does not check its visibility.
+            // The legacy resolve() finds a definition by ID but does not check its visibility.
             const found = port.resolve?.(value);
             if (!found)
                 return error('NOT_FOUND');
@@ -63,24 +63,26 @@ export async function invoke(calls, handler, origin, owner, context, attach, sto
     if (!source || source.targetId !== origin.targetId || source.blockId !== origin.blockId)
         return 'failed';
     const args = source.parameters && !Object.keys(source.parameters.properties ?? {}).length ? [] : [data];
-    if (calls.callResult) {
-        const result = await calls.callResult(handler, args, owner.id, { signal });
-        return result.ok ? 'completed' : result.code === 'CANCELLED' ? 'cancelled' : 'failed';
-    }
-    // Named Functions 0.29.1 reports the actual thread before its first block runs.
+    // Both providers expose the real thread before executing the first block.
+    // Only the legacy provider needs the host to stop the thread on abort.
     let detach;
     let thread;
     const abort = () => { if (thread)
         stop?.(thread); };
-    signal.addEventListener('abort', abort, { once: true });
+    const onThread = (current) => {
+        thread = current;
+        if (!signal.aborted)
+            detach = attach(current);
+        else if (!calls.callResult)
+            abort();
+    };
     try {
-        await calls.call(handler, args, owner.id, { onThread(current) {
-                thread = current;
-                if (signal.aborted)
-                    abort();
-                else
-                    detach = attach(current);
-            } });
+        if (calls.callResult) {
+            const result = await calls.callResult(handler, args, owner.id, { signal, onThread });
+            return result.ok ? 'completed' : result.code === 'CANCELLED' ? 'cancelled' : 'failed';
+        }
+        signal.addEventListener('abort', abort, { once: true });
+        await calls.call(handler, args, owner.id, { onThread });
         return signal.aborted ? 'cancelled' : 'completed';
     }
     finally {

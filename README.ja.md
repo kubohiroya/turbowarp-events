@@ -10,7 +10,7 @@
 
 ## 現在の動作
 
-`installEvents(runtime)` が VM ごとに配送処理を登録します。Named Values 0.7.1 の `symbols/v1.resolve` で ID を解決し、用途とスプライトの公開範囲を確認します。関数購読は Named Functions 0.29.1 の `call` と `onThread` で受信データを実行スレッドに結び付けます。引数なしの関数にも対応し、引数があれば配列も1引数として渡します。開発版の `resolveFor` と `callResult` がある場合はそれぞれの検証結果を優先します。
+`installEvents(runtime)` が VM ごとに配送処理を登録します。Named Values 0.11.0 の `symbols/v1.resolveFor` でシンボルの用途と公開範囲を確認します。`resolve` のみを提供する旧版では、この拡張が確認します。関数購読は Named Functions 0.30.0 の `callResult` に中断用のシグナルを渡します。0.29.1 の `call` にも対応します。どちらの方式でも、最初のブロックを実行する前に `onThread` で実行スレッドに受信データを結び付け、終了時に解除します。引数なしの関数にも対応し、引数があれば配列も1引数として渡します。
 
 Named Values の受信中は、この拡張の受信データブロックも `eventOf(thread).detail` を参照できます。Structured Data 0.19.0 の `@event` は Named Values が配送したイベント全体を指します。この拡張の送信はこの拡張の受信先だけに届きます。両方の送信処理を自動で呼ばず、他の拡張が管理する受信データを上書きしません。
 
@@ -39,7 +39,9 @@ VMとシンボル提供者が安定しているとき、該当ハットR件の�
 
 同じ環境で `node tests/targeted.vm.mjs` を実行します。[#462](https://github.com/kubohiroya/turbowarp-plus-packages/issues/462) では Scratch VM 2.1.46（`87679cf`）と Extension Loader `c3b8939` の組み合わせで、コンパイラーの両設定で確認しました。原本とクローン2体のうち指定個体だけが1回受信し、個別配送の接続を外しても通常配送と標準メッセージはそれぞれ3体に1回ずつ届きます。再実行と満杯待ち中の作品切替では古い送信元が失効し、待機中の個別配送は次の作品に届きません。シンボルと専用ハットの登録は試験用ホストが担当します。Clones との結合は [#467](https://github.com/kubohiroya/turbowarp-plus-packages/issues/467)、製品上の確認は [#447](https://github.com/kubohiroya/turbowarp-plus-packages/issues/447) で扱います。
 
-さらに `PROVIDERS_DIR` に、ビルド済みの `named-values`、`named-functions`、`structured-data` を含む親ディレクトリを指定し、`node tests/providers.vm.mjs` で双方の受信データと配送の独立性を確認します。
+さらに `PROVIDERS_DIR` に、ビルド済みの `named-values`、`named-functions`、`structured-data` を含む親ディレクトリを指定し、`node tests/providers.vm.mjs` で双方の受信データと配送の独立性を確認します。クローン2体の並行購読、待機中の配送の取り消し、関数の実行中にクローンを削除する場合も検証します。
+
+同じ環境で `node --expose-gc tests/load.vm.mjs 500` を実行すると、Named Values を使った負荷試験ができます。末尾の引数は計測回数です。1回につき8個体それぞれの2つのハットに3件ずつ送ります。20回の予備実行後、ガベージコレクション後のヒープ使用量の差と、VM のステップと検査を含む1回の所要時間の中央値・95パーセンタイルを表示します。数値は実行環境に依存します。コンパイラーの両設定で FIFO、個別停止、全停止、標準メッセージとの併用、再開を検証します。
 
 ## ビルドと検証
 

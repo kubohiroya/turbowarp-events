@@ -19,7 +19,7 @@ type FunctionSource = FunctionIdentity & {parameters?: {properties?: object}};
 interface Functions {
   resolve(callee: string, targetId: string): FunctionSource | undefined;
   call?(callee: string, args: unknown[], targetId: string, options: {onThread(thread: object): void}): Promise<unknown>;
-  callResult?(callee: string, args: unknown[], targetId: string, options: {signal: AbortSignal}): Promise<Result<unknown>>;
+  callResult?(callee: string, args: unknown[], targetId: string, options: {signal: AbortSignal; onThread(thread: object): void}): Promise<Result<unknown>>;
 }
 
 export const error = (code: string) => ({ok: false as const, code});
@@ -56,7 +56,7 @@ export function resolve(host: EventHost, targets: TargetIndex, target: Target, e
       if (!result.ok) return error(result.code);
       symbol = result.value;
     } else {
-      // The published resolve() finds a definition by ID but does not check its visibility.
+      // The legacy resolve() finds a definition by ID but does not check its visibility.
       const found = port.resolve?.(value);
       if (!found) return error('NOT_FOUND');
       if (found.scope !== 'global') {
@@ -79,21 +79,23 @@ export async function invoke(calls: Functions, handler: string, origin: Function
   // A legacy name can resolve to a different definition after deletion or a change in scope.
   if (!source || source.targetId !== origin.targetId || source.blockId !== origin.blockId) return 'failed';
   const args = source.parameters && !Object.keys(source.parameters.properties ?? {}).length ? [] : [data];
-  if (calls.callResult) {
-    const result = await calls.callResult(handler, args, owner.id, {signal});
-    return result.ok ? 'completed' : result.code === 'CANCELLED' ? 'cancelled' : 'failed';
-  }
-  // Named Functions 0.29.1 reports the actual thread before its first block runs.
+  // Both providers expose the real thread before executing the first block.
+  // Only the legacy provider needs the host to stop the thread on abort.
   let detach: (() => void) | undefined;
   let thread: object | undefined;
   const abort = () => { if (thread) stop?.(thread); };
-  signal.addEventListener('abort', abort, {once:true});
+  const onThread = (current: object) => {
+    thread = current;
+    if (!signal.aborted) detach = attach(current);
+    else if (!calls.callResult) abort();
+  };
   try {
-    await calls.call!(handler, args, owner.id, {onThread(current) {
-      thread = current;
-      if (signal.aborted) abort();
-      else detach = attach(current);
-    }});
+    if (calls.callResult) {
+      const result = await calls.callResult(handler, args, owner.id, {signal, onThread});
+      return result.ok ? 'completed' : result.code === 'CANCELLED' ? 'cancelled' : 'failed';
+    }
+    signal.addEventListener('abort', abort, {once: true});
+    await calls.call!(handler, args, owner.id, {onThread});
     return signal.aborted ? 'cancelled' : 'completed';
   } finally {
     signal.removeEventListener('abort', abort);

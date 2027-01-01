@@ -200,22 +200,26 @@ async function invoke(calls, handler, origin, owner, context, attach, stop) {
 	const source = calls.resolve(handler, owner.id);
 	if (!source || source.targetId !== origin.targetId || source.blockId !== origin.blockId) return "failed";
 	const args = source.parameters && !Object.keys(source.parameters.properties ?? {}).length ? [] : [data];
-	if (calls.callResult) {
-		const result = await calls.callResult(handler, args, owner.id, { signal });
-		return result.ok ? "completed" : result.code === "CANCELLED" ? "cancelled" : "failed";
-	}
 	let detach;
 	let thread;
 	const abort = () => {
 		if (thread) stop?.(thread);
 	};
-	signal.addEventListener("abort", abort, { once: true });
+	const onThread = (current) => {
+		thread = current;
+		if (!signal.aborted) detach = attach(current);
+		else if (!calls.callResult) abort();
+	};
 	try {
-		await calls.call(handler, args, owner.id, { onThread(current) {
-			thread = current;
-			if (signal.aborted) abort();
-			else detach = attach(current);
-		} });
+		if (calls.callResult) {
+			const result = await calls.callResult(handler, args, owner.id, {
+				signal,
+				onThread
+			});
+			return result.ok ? "completed" : result.code === "CANCELLED" ? "cancelled" : "failed";
+		}
+		signal.addEventListener("abort", abort, { once: true });
+		await calls.call(handler, args, owner.id, { onThread });
 		return signal.aborted ? "cancelled" : "completed";
 	} finally {
 		signal.removeEventListener("abort", abort);

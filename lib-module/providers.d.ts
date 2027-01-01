@@ -42,6 +42,7 @@ interface Functions {
     }): Promise<unknown>;
     callResult?(callee: string, args: unknown[], targetId: string, options: {
         signal: AbortSignal;
+        onThread(thread: object): void;
     }): Promise<Result<unknown>>;
 }
 export declare const error: (code: string) => {
