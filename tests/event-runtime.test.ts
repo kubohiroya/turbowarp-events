@@ -166,10 +166,17 @@ it('does not block a producer or retry other receivers when one is full', async 
 });
 
 it('uses one argument for array payloads and cancels just the removed subscription', async () => {
-  const {host, first, second} = setup();
+  const {host, first, second, events} = setup();
   expect(second.subscribe(event, 'fn')).toMatchObject({code: 'UNAVAILABLE'});
   const hold = latch();
-  const callResult = vi.fn(async () => { await hold.pending; return {ok: true, value: 1}; });
+  const thread = {};
+  const stop = vi.fn();
+  Reflect.set(host, '_stopThread', stop);
+  const callResult = vi.fn(async (_name, _args, _owner, options) => {
+    options.onThread(thread);
+    await hold.pending;
+    return {ok: true, value: 1};
+  });
   Reflect.set(host, functions, {resolve: () => ({}), callResult});
   const sub = unwrap(second.subscribe(event, 'fn'));
   const registration = unwrap(first.subscriptions(event))[0]!;
@@ -177,13 +184,44 @@ it('uses one argument for array payloads and cancels just the removed subscripti
   const data = [1,2];
   const waiting = first.sendAndWait(event, data);
   await Promise.resolve();
-  expect(callResult).toHaveBeenCalledWith('fn', [data], 'mouse', {signal: expect.any(AbortSignal)});
+  expect(callResult).toHaveBeenCalledWith('fn', [data], 'mouse', {
+    signal: expect.any(AbortSignal), onThread: expect.any(Function)
+  });
+  const context = events.contextFor(thread)!;
+  expect(context.data).toBe(data);
+  expect(await context.sender.sendAndWait(event, 'nested')).toMatchObject({code:'CIRCULAR_WAIT'});
   expect(first.unsubscribe(sub.id)).toBe(false);
   expect(second.unsubscribe(sub.id)).toBe(true);
   expect(second.unsubscribe(sub.id)).toBe(false);
   expect(unwrap(await waiting).cancelled).toBe(1);
+  expect(context.signal.aborted).toBe(true);
+  expect(events.contextFor(thread)).toBeUndefined();
+  expect(stop).not.toHaveBeenCalled();
   hold.release();
   expect(unwrap(first.subscriptions(event))).toEqual([]);
+});
+
+it('detaches the thread after a typed failure, provider exception and successful retry', async () => {
+  const {host, first, second, events} = setup();
+  const thread = {};
+  const seen: unknown[] = [];
+  Reflect.set(host, functions, {
+    resolve: () => ({targetId: 'mouse', blockId: 'fn'}),
+    async callResult(_: string, args: unknown[], _owner: string, {onThread}: {onThread(t: object): void}) {
+      onThread(thread);
+      seen.push(events.contextFor(thread)?.data);
+      if (args[0] === 1) return {ok: false, code: 'NO_TARGET'};
+      if (args[0] === 2) throw Error('provider stopped');
+      return {ok: true, value: ''};
+    }
+  });
+  unwrap(second.subscribe(event, 'fn'));
+  for (const value of [1, 2, 3]) {
+    const delivery = unwrap(await first.sendAndWait(event, value));
+    expect(delivery[value === 3 ? 'completed' : 'failed']).toBe(1);
+    expect(events.contextFor(thread)).toBeUndefined();
+  }
+  expect(seen).toEqual([1, 2, 3]);
 });
 
 it('releases running, queued and unadmitted work on stop without reviving old handles', async () => {
