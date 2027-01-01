@@ -30,7 +30,10 @@ export async function invoke(host, handler, origin, owner, context, attach) {
     const args = source.parameters && !Object.keys(source.parameters.properties ?? {}).length ? [] : [data];
     let detach;
     try {
-        const result = await callFunction(host, handler, args, owner.id, { signal, onThread(thread) { detach = attach(thread); } });
+        const result = await callFunction(host, handler, args, owner.id, { signal, onThread(thread) {
+                if (!signal.aborted)
+                    detach = attach(thread);
+            } });
         return result.ok ? 'completed' : result.code === 'CANCELLED' ? 'cancelled' : 'failed';
     }
     finally {

@@ -279,7 +279,7 @@ async function invoke(host, handler, origin, owner, context, attach) {
 		const result = await callFunction(host, handler, args, owner.id, {
 			signal,
 			onThread(thread) {
-				detach = attach(thread);
+				if (!signal.aborted) detach = attach(thread);
 			}
 		});
 		return result.ok ? "completed" : result.code === "CANCELLED" ? "cancelled" : "failed";

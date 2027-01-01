@@ -1,23 +1,19 @@
 // Run after building with SCRATCH_VM_PATH, LOADER_DIR and PROVIDERS_DIR set as in README.
 import assert from 'node:assert/strict';
 import {setImmediate} from 'node:timers/promises';
-import {makeVM} from './host.mjs';
-import {env} from 'node:process';
+import {makeVM, provider} from './host.mjs';
 import {log} from 'node:console';
-import {resolve} from 'node:path';
-import {pathToFileURL} from 'node:url';
 import {createExtension, EVENTS_PORT} from '../lib-module/bundle-module.js';
 
-const provider = async (name, entry) =>
-  (await import(pathToFileURL(resolve(env.PROVIDERS_DIR, name, 'lib-module', entry)).href)).createExtension;
 const namedValues = await provider('named-values','bundle-module.js');
 const namedFunctions = await provider('named-functions','src/bundle-module.js');
 const structured = await provider('structured-data','src/bundle-module.js');
 
 for (const enabled of [false, true]) {
-  const {vm,runtime,scratch,target,register,block,literals,fields,record,step} = makeVM(enabled);
+  const {vm,runtime,scratch,target,register,block,literals,fields,record,step,addSprite} = makeVM(enabled);
   target.extensionStorage = {kubohiroyanamedvalues:{version:1,definitions:[
-    {id:'a',kind:'symbol',name:'Hit',scope:'sprite',use:'event'}
+    {id:'a',kind:'symbol',name:'Hit',scope:'sprite',use:'event'},
+    {id:'other',kind:'symbol',name:'Hit',scope:'sprite',use:'data'}
   ]}};
   const first = enabled ? createExtension(scratch) : undefined;
   const data = structured(scratch);
@@ -28,6 +24,13 @@ for (const enabled of [false, true]) {
   const ext = first ?? createExtension(scratch);
   const events = register(ext);
   const sender = runtime[EVENTS_PORT].forTarget(target);
+
+  assert.equal((await sender.send('other:Hit',0)).code,'WRONG_USE');
+  const outsider = addSprite('Mouse');
+  const outside = runtime[EVENTS_PORT].forTarget(outsider);
+  assert.equal((await outside.send('a:Hit',0)).code,'OUT_OF_SCOPE');
+  runtime.disposeTarget(outsider);
+  assert.equal((await outside.send('a:Hit',0)).code,'NO_TARGET');
 
   // Only the native loop receives the named data. The reporter reads it directly on that thread.
   block('receive',native('whenEvent'),null,null,fields({EVENT:'a:Hit'}),{
@@ -66,6 +69,57 @@ for (const enabled of [false, true]) {
   assert.deepEqual(nativeLog,[42]);
 
   assert.equal(sender.unsubscribe(subscription.value.id),true);
+
+  // Two clones share a definition but own separate instructions, queues and cancellation handles.
+  const service = runtime[EVENTS_PORT];
+  const clones = [target.makeClone(),target.makeClone()];
+  for (const clone of clones) runtime.addTarget(clone);
+  const [left,right] = clones.map(clone => service.forTarget(clone));
+  const handles = [left,right].map(port => {
+    const sub = port.subscribe('a:Hit','handle');
+    assert.ok(sub.ok, JSON.stringify(sub));
+    return sub.value.id;
+  });
+  const snapshot = sender.subscriptions('a:Hit').value;
+  assert.deepEqual(snapshot.map(info=>info.ownerId),clones.map(clone=>clone.id));
+  assert.equal(sender.receivers('a:Hit').value.length,0);
+  assert.equal(left.unsubscribe(snapshot[0].receiverId),false);
+  assert.equal(left.unsubscribe(handles[1]),false);
+  const running = sender.sendAndWait('a:Hit','active');
+  const queued = sender.sendAndWait('a:Hit','queued');
+  await setImmediate();
+  assert.equal(runtime.threads.length,2);
+  const threads = [...runtime.threads];
+  for (const thread of threads) {
+    assert.equal(service.contextFor(thread).ownerId,thread.target.id);
+    assert.equal(service.contextFor(thread).data,'active');
+    const util = {thread,target:thread.target};
+    await ext.sendAndWait({EVENT:'a:Hit',DATA:'nested'},util);
+    assert.equal(ext.lastError({},util),'CIRCULAR_WAIT');
+  }
+  await step(1);
+  assert.equal(left.unsubscribe(handles[0]),true);
+  assert.equal(service.contextFor(threads.find(t=>t.target===clones[0])),undefined);
+  assert.equal(sender.subscriptions('a:Hit').value.length,1);
+  assert.equal(snapshot.length,2);
+  await step(12);
+  for (const result of await Promise.all([running,queued])) {
+    const {accepted,completed,cancelled,failed} = result.value;
+    assert.deepEqual([accepted,completed,cancelled,failed],[2,1,1,0]);
+  }
+  for (const thread of threads) assert.equal(service.contextFor(thread),undefined);
+  assert.deepEqual(clones[0].variables.handlerLog.value,['new']);
+  assert.deepEqual(clones[1].variables.handlerLog.value,['new','active','queued']);
+  assert.deepEqual(handlerLog,['new']);
+  const removed = sender.sendAndWait('a:Hit','removed');
+  await setImmediate();
+  runtime.disposeTarget(clones[1]);
+  runtime.disposeTarget(clones[0]);
+  await step(6);
+  assert.equal((await removed).value.cancelled,1);
+  assert.equal(right.subscriptions('a:Hit').code,'NO_TARGET');
+  assert.deepEqual(sender.subscriptions('a:Hit').value,[]);
+  assert.equal(runtime.threads.length,0);
 
   // Capture a scope variable through the actual providers, then finish the creating scope.
   block('scope',native('scope'),null,null,{}, {SUBSTACK:{name:'SUBSTACK',block:'register',shadow:null}});
