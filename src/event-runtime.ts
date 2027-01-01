@@ -1,3 +1,4 @@
+import {listen} from '@kubohiroya/turbowarp-runtime-adapter/extension';
 import type {
   Context, DeliveryResult, EmitResult, EventHost, EventInput, EventPort, Options,
   Receiver, ReceiverInfo, ReceiverKind, Result, Target
@@ -255,8 +256,8 @@ export function installEvents(host: EventHost): Events {
         const id = 'subscription-' + ++sequence;
         const entry = register(symbol.value, id, 'subscription', options, context => {
           if (functions(host) !== calls) return Promise.resolve('cancelled');
-          return invoke(calls, handler, origin, owner, context,
-            thread => events.attachContext(thread, context), thread => host._stopThread?.(thread));
+          return invoke(host, handler, origin, owner, context,
+            thread => events.attachContext(thread, context));
         });
         if (!entry.ok) return entry;
         // The public registration ID cannot be used to cancel a subscription.
@@ -364,10 +365,7 @@ export function installEvents(host: EventHost): Events {
     targets.remove(target);
     ports.get(target)?.dispose();
   };
-  const listeners = [
-    ['PROJECT_STOP_ALL', reset], ['PROJECT_LOADED', reset], ['PROJECT_START', reset],
-    ['targetWasRemoved', removeTarget], ['BEFORE_EXECUTE', checkProvider]
-  ] as const;
+  let stop: () => void = () => undefined;
   const events: Events = {
     version: 1, forTarget, reset,
     get registrationEpoch() { return registrationEpoch; },
@@ -394,15 +392,17 @@ export function installEvents(host: EventHost): Events {
       disposed = true;
       observers.clear();
       reset();
-      const off = host.off ?? host.removeListener;
-      for (const [name, listener] of listeners) off?.call(host, name, listener);
+      stop();
       if (Reflect.get(host, EVENTS_PORT) === events) Reflect.deleteProperty(host, EVENTS_PORT);
     }
   };
   Object.freeze(events);
   Object.defineProperty(host, EVENTS_PORT, {value: events, configurable: true});
   if (host.off || host.removeListener) {
-    for (const [name, listener] of listeners) host.on?.(name, listener);
+    stop = listen(host, {
+      PROJECT_STOP_ALL: reset, PROJECT_LOADED: reset, PROJECT_START: reset,
+      targetWasRemoved: removeTarget, BEFORE_EXECUTE: checkProvider
+    });
   }
   return events;
 }

@@ -5,13 +5,11 @@ export declare class TargetIndex {
     private list;
     private length;
     private positions;
-    private originals;
     private removed;
     constructor(host: EventHost);
     reset(): void;
     private sync;
     has(target: Target): boolean;
-    original(target: Target): Target | undefined;
     isRemoved(target: Target): boolean;
     remove(target: Target): void;
 }

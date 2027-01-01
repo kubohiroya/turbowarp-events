@@ -10,7 +10,7 @@
 
 ## 現在の動作
 
-`installEvents(runtime)` が VM ごとに配送処理を登録します。Named Values 0.11.0 の `symbols/v1.resolveFor` でシンボルの用途と公開範囲を確認します。`resolve` のみを提供する旧版では、この拡張が確認します。関数購読は Named Functions 0.30.0 の `callResult` に中断用のシグナルを渡します。0.29.1 の `call` にも対応します。どちらの方式でも、最初のブロックを実行する前に `onThread` で実行スレッドに受信データを結び付け、終了時に解除します。引数なしの関数にも対応し、引数があれば配列も1引数として渡します。
+`installEvents(runtime)` が VM ごとに配送処理を登録します。そのスプライトがイベントを使えるかどうかは、Named Values（0.11.0以降）の `symbols/v1.resolveFor` が判定します。関数購読は Named Functions（0.30.0以降）の `function-calls/v1.callResult` を使い、失敗と中断の判定も任せます。受信データは、最初のブロックを実行する前に `onThread` で実行スレッドに結び付け、終了時に解除します。どちらも、古い版では `UNAVAILABLE` になります。引数なしの関数にも対応し、引数があれば配列も1引数として渡します。
 
 Named Values の受信中は、この拡張の受信データブロックも `eventOf(thread).detail` を参照できます。Structured Data 0.19.0 の `@event` は Named Values が配送したイベント全体を指します。この拡張の送信はこの拡張の受信先だけに届きます。両方の送信処理を自動で呼ばず、他の拡張が管理する受信データを上書きしません。
 

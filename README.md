@@ -10,7 +10,7 @@ The standalone bundle `dist/turbowarp-events.js` runs unsandboxed. The catalog d
 
 ## Current behavior
 
-`installEvents(runtime)` installs one service per VM. Named Values 0.11.0 checks symbol use and visibility through `symbols/v1.resolveFor`. Older providers with only `resolve` use the adapter's checks. Named Functions 0.30.0 starts each subscription with `callResult` and an abort signal. The adapter also supports `call` in 0.29.1. Both paths use `onThread` to bind event data to the handler before the first block runs and release it when the call ends. Zero-argument handlers get no arguments. Other handlers receive one argument even for arrays.
+`installEvents(runtime)` installs one service per VM. `symbols/v1.resolveFor` of Named Values (0.11.0 or later) decides whether the calling sprite may use an event. Function subscriptions use `function-calls/v1.callResult` of Named Functions (0.30.0 or later), which reports failure and cancellation. Its `onThread` binds data to the execution thread before the first block runs, and the data is released when the call ends. Older versions of either report `UNAVAILABLE`. Zero-argument handlers get no arguments. Other handlers receive one argument even for arrays.
 
 Inside a Named Values receiver, the event data reporter also reads `eventOf(thread).detail`. Structured Data 0.19.0 exposes the full Named Values event as `@event`. Sends from this extension reach its own receivers only. Neither service forwards messages to the other or takes over the other service's context.
 

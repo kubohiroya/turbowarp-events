@@ -169,6 +169,9 @@ it('uses one argument for array payloads and cancels just the removed subscripti
   const {host, first, second, events} = setup();
   expect(second.subscribe(event, 'fn')).toMatchObject({code: 'UNAVAILABLE'});
   const hold = latch();
+  // Named Functions before 0.30.0.
+  Reflect.set(host, functions, {resolve: () => ({}), call: async () => 1});
+  expect(second.subscribe(event, 'fn')).toMatchObject({code: 'UNAVAILABLE'});
   const thread = {};
   const stop = vi.fn();
   Reflect.set(host, '_stopThread', stop);
@@ -297,53 +300,34 @@ it('detaches the original context only once and cannot overwrite a live thread',
   expect(unwrap(await first.sendAndWait(event, 3)).completed).toBe(1);
 });
 
-it('checks published symbol ownership against the original sprite and denies missing metadata', async () => {
-  const sprite = {};
-  const stage = {id:'stage'};
-  const original = {id:'cat', sprite, isOriginal:true};
-  const clone = {id:'clone', sprite, isOriginal:false};
-  const outsider = {id:'other', sprite:{}, isOriginal:false};
-  const targets = [stage,original,clone,outsider];
-  const host = {targets};
-  const events = installEvents(host);
-  const sender = events.forTarget(clone);
-  const privateEvent = {id:'a',kind:'symbol',use:'event',scope:'sprite',ownerId:'cat'};
-  let definition: object | undefined = privateEvent;
-  Reflect.set(host, symbols, {resolve:()=>definition,menuItems:()=>[]});
-  const received = vi.fn();
-  unwrap(events.forTarget(original).receive(event,'hat',received));
-  expect(unwrap(await sender.sendAndWait(event,1)).completed).toBe(1);
-  expect(await events.forTarget(outsider).send(event,1)).toMatchObject({code:'OUT_OF_SCOPE'});
-  expect(await events.forTarget(stage).send(event,1)).toMatchObject({code:'OUT_OF_SCOPE'});
-  definition = {...privateEvent,scope:'global'};
-  expect(unwrap(await events.forTarget(stage).sendAndWait(event,2)).completed).toBe(1);
-  definition = {...privateEvent,use:'general'};
-  expect(await sender.send(event,3)).toMatchObject({code:'WRONG_USE'});
-  definition = {id:'a',kind:'symbol',use:'event'};
-  expect(await sender.send(event,4)).toMatchObject({code:'OUT_OF_SCOPE'});
-  definition = undefined;
-  expect(await sender.send(event,5)).toMatchObject({code:'NOT_FOUND'});
-  definition = privateEvent;
-  targets.splice(targets.indexOf(original),1);
-  expect(await sender.send(event,6)).toMatchObject({code:'OUT_OF_SCOPE'});
-  expect(received).toHaveBeenCalledTimes(2);
+it('passes on why a target may not use a symbol, and does not decide it here', async () => {
+  const {host, first} = setup();
+  for (const code of ['INVALID_SYMBOL', 'NOT_FOUND', 'OUT_OF_SCOPE', 'WRONG_USE']) {
+    const resolveFor = vi.fn(() => ({ok: false, code}));
+    Reflect.set(host, symbols, {resolveFor});
+    expect(await first.send(event, 1)).toEqual({ok: false, code});
+    expect(resolveFor).toHaveBeenCalledWith({$symbol: 'a'}, {callerTargetId: 'cat', use: 'event'});
+  }
 });
 
 it('uses the published function thread for nested sends and cancels only its own subscription', async () => {
   const {host,events,first,second} = setup();
   const stop = vi.fn();
-  Reflect.set(host,'_stopThread',stop);
   const threads: object[] = [];
   const gates = [latch(),latch()];
   const args: unknown[] = [];
   Reflect.set(host,functions,{
     resolve: (name:string) => ({parameters:{properties:name === 'none' ? {} : {arg:{}}}}),
-    async call(name:string, inputs:unknown, target:string, options:{onThread(t:object):void}) {
+    async callResult(name:string, inputs:unknown, target:string, options:{signal:AbortSignal;onThread(t:object):void}) {
       const thread = {name,target};
       options.onThread(thread);
       threads.push(thread);
       args.push(inputs);
-      await gates[threads.length-1]!.pending;
+      const cancelled = new Promise(resolve => options.signal.addEventListener('abort', () => {
+        stop(thread);
+        resolve({ok:false,code:'CANCELLED'});
+      }));
+      return Promise.race([cancelled, gates[threads.length-1]!.pending.then(() => ({ok:true,value:null}))]);
     }
   });
   const sub = unwrap(second.subscribe(event,'none'));
@@ -357,7 +341,7 @@ it('uses the published function thread for nested sends and cancels only its own
   expect(await context.sender.sendAndWait(event,3)).toMatchObject({code:'CIRCULAR_WAIT'});
   expect(second.unsubscribe(sub.id)).toBe(true);
   expect(stop).toHaveBeenCalledExactlyOnceWith(left);
-  expect(events.contextFor(left!)).toBeUndefined();
+  await vi.waitFor(() => expect(events.contextFor(left!)).toBeUndefined());
   expect(events.contextFor(right!)?.ownerId).toBe('mouse');
   gates.forEach(g=>g.release());
   expect(unwrap(await pending)).toMatchObject({accepted:2,cancelled:1,completed:1});
@@ -393,7 +377,7 @@ it('separates a saved registration site from read-only live subscriptions across
   expect(blocks.filter(info => info.waitsForCompletion).map(info => info.operation)).toEqual(['sendAndWait']);
   expect(blocks.filter(info => info.location === 'field').map(info => info.operation)).toEqual(['whenReceived']);
   expect(second.subscriptions(event)).toMatchObject({code:'UNAVAILABLE'});
-  Reflect.set(host, functions, {resolve: () => ({targetId:'cat',blockId:'fn'}), call});
+  Reflect.set(host, functions, {resolve: () => ({targetId:'cat',blockId:'fn'}), callResult: call});
   expect(unwrap(second.subscriptions(event))).toEqual([]);
   expect(second.subscriptions('private')).toMatchObject({code:'OUT_OF_SCOPE'});
   const listener = vi.fn();
@@ -427,7 +411,7 @@ it('does not follow a replacement definition or a different owner with the same 
   const {host, first} = setup();
   const source = {targetId:'cat', blockId:'hat'};
   const call = vi.fn();
-  Reflect.set(host, functions, {resolve: () => source, call});
+  Reflect.set(host, functions, {resolve: () => source, callResult: call});
   unwrap(first.subscribe(event,'name'));
   source.blockId = 'replacement';
   expect(unwrap(await first.sendAndWait(event,0)).failed).toBe(1);
@@ -442,9 +426,10 @@ it('keeps the other subscription live after cancellation and ignores late comple
   const calls: string[] = [];
   Reflect.set(host, functions, {
     resolve: () => ({targetId:'cat', blockId:'fn'}),
-    async call(_: string, args: unknown[], owner: string) {
+    async callResult(_: string, args: unknown[], owner: string) {
       calls.push(owner + args[0]);
       if (owner === 'cat') await hold.pending;
+      return {ok: true, value: null};
     }
   });
   const sub = unwrap(first.subscribe(event,'fn'));

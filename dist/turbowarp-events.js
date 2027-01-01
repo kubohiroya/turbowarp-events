@@ -8,6 +8,60 @@
 (function (Scratch) {
   'use strict';
 
+// node_modules/.pnpm/@kubohiroya+turbowarp-runtime-adapter@0.7.2/node_modules/@kubohiroya/turbowarp-runtime-adapter/dist/extension.js
+/** What every extension of the family needs to describe itself to TurboWarp. No DOM and no VM. */
+/** What an entry for bundles says about the extension before there is a host. */
+var moduleMetadata = ({ id, unsandboxed }) => Object.freeze({
+	formatVersion: 1,
+	id,
+	unsandboxed: unsandboxed ? "required" : "not-needed"
+});
+/** For a standalone script, before it registers an extension that cannot work in the sandbox. */
+function requireUnsandboxed({ extensions }, { name, unsandboxed }) {
+	if (unsandboxed && !extensions.unsandboxed) throw new Error(`${name} must run unsandboxed. When TurboWarp asks to load it, choose to run it without the sandbox.`);
+}
+var isJapanese = ({ translate }) => /^ja(?:-|$)/i.test(translate?.language ?? "");
+/** The opcode that a block has in a project, also in a bundle that renames it. */
+var projectOpcode = ({ extensions }, id, opcode) => extensions.projectOpcode?.(opcode) ?? `${id}_${opcode}`;
+/** `getInfo` without the menus, from `extension-config.json` and `block-definitions.json`. */
+function describeExtension(scratch, config, definitions, japaneseName) {
+	const japanese = isJapanese(scratch);
+	const typeIn = (types, type) => types[type];
+	return {
+		id: config.id,
+		name: japanese ? japaneseName : scratch.translate(definitions.extensionName),
+		docsURI: config.docsURI,
+		blockIconURI: config.blockIconURI,
+		blocks: definitions.blocks.map((block) => ({
+			opcode: block.opcode,
+			...block.blockType === "EVENT" ? { isEdgeActivated: false } : {},
+			...block.blockType === "LOOP" ? { branchCount: 1 } : {},
+			blockType: typeIn(scratch.BlockType, block.blockType) ?? block.blockType.toLowerCase(),
+			text: japanese ? block.ja : scratch.translate(block.text),
+			arguments: Object.fromEntries(Object.entries(block.arguments).map(([name, argument]) => [name, {
+				...argument,
+				type: typeIn(scratch.ArgumentType, argument.type)
+			}]))
+		}))
+	};
+}
+/** Listens until the returned function is called. Does nothing without a runtime. */
+function listen(runtime, listeners) {
+	for (const [event, listener] of Object.entries(listeners)) runtime?.on?.(event, listener);
+	return () => {
+		const off = runtime?.off ?? runtime?.removeListener;
+		for (const [event, listener] of Object.entries(listeners)) off?.call(runtime, event, listener);
+	};
+}
+/** The two outcomes of an operation that does not throw. */
+var success = (value) => ({
+	ok: true,
+	value
+});
+var failure = (code) => ({
+	ok: false,
+	code
+});
 // src/config.ts
 var extensionConfig = Object.freeze({
 	id: "kubohiroyaevents",
@@ -20,6 +74,58 @@ var extensionConfig = Object.freeze({
 	docsURI: "https://github.com/kubohiroya/turbowarp-events#readme",
 	blockIconURI: "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3Qgd2lkdGg9IjQ4IiBoZWlnaHQ9IjQ4IiByeD0iMTIiIGZpbGw9IiM2RDQyQkQiLz48ZyBzdHJva2U9IndoaXRlIiBmaWxsPSJub25lIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHN0cm9rZS13aWR0aD0iMyI+PHBhdGggZD0iTTI2IDYgMTIgMjZoMTBsLTEgMTYgMTUtMjJIMjVaIi8+PC9nPjwvc3ZnPgo="
 });
+// node_modules/.pnpm/@kubohiroya+turbowarp-runtime-adapter@0.7.2/node_modules/@kubohiroya/turbowarp-runtime-adapter/dist/ports.js
+/**
+* How an extension uses the symbols of Named Values and the functions of Named Functions. Those two decide who may use
+* what; nothing here repeats their rules. Ports are looked up at each use, so the order of loading does not matter.
+*/
+var SYMBOLS_PORT = Symbol.for("@kubohiroya/turbowarp-named-values/symbols/v1");
+var FUNCTION_CALLS_PORT = Symbol.for("@kubohiroya/turbowarp-named-functions/function-calls/v1");
+/** Undefined without Named Values. */
+var symbolsOf = (runtime) => runtime && Reflect.get(runtime, SYMBOLS_PORT);
+/** Undefined when Named Functions is missing or too old to report failure and cancellation. */
+function functionsOf(runtime) {
+	const port = runtime && Reflect.get(runtime, FUNCTION_CALLS_PORT);
+	return typeof port?.callResult === "function" ? port : void 0;
+}
+/** The symbol that the value stands for, if a script of the target may use it. */
+function resolveSymbol(runtime, value, caller) {
+	return symbolsOf(runtime)?.resolveFor?.(value, caller) ?? failure("UNAVAILABLE");
+}
+/** Calls a function as a script of the target would. Never rejects. */
+function callFunction(runtime, callee, args, targetId, options) {
+	return functionsOf(runtime)?.callResult(callee, args, targetId, options) ?? Promise.resolve(failure("UNAVAILABLE"));
+}
+/** The events that the sprite in the editor can use, for a dynamic menu. Never empty, as ScratchBlocks needs an item. */
+function eventMenu(scratch) {
+	const { vm } = scratch;
+	const runtime = vm?.runtime;
+	const target = vm?.editingTarget ?? runtime?.getEditingTarget?.();
+	const items = target && symbolsOf(runtime)?.menuItems?.(target.id, "event");
+	return items?.length ? items : [{
+		text: isJapanese(scratch) ? "イベントなし" : "(no events)",
+		value: ""
+	}];
+}
+/**
+* Registers the menus of events once with each Named Values that turns up. Call the returned function whenever the
+* blocks may be shown; it gives the port. The editor then offers to make an event from those menus.
+*/
+function eventMenus(menus, onProvider) {
+	let known;
+	return (runtime) => {
+		const port = symbolsOf(runtime);
+		if (port !== known) {
+			known = port;
+			onProvider?.(port);
+			for (const menu of menus) port?.registerMenu?.({
+				...menu,
+				use: "event"
+			});
+		}
+		return port;
+	};
+}
 var block_definitions_default = {
 	extensionName: "Events",
 	blocks: [
@@ -144,85 +250,40 @@ var block_definitions_default = {
 	}
 };
 // src/providers.ts
-var symbolsKey = Symbol.for("@kubohiroya/turbowarp-named-values/symbols/v1");
-var functionsKey = Symbol.for("@kubohiroya/turbowarp-named-functions/function-calls/v1");
 var nativeEventsKey = Symbol.for("@kubohiroya/turbowarp-named-values/events/v1");
-var error = (code) => ({
-	ok: false,
-	code
-});
-var success = (value) => ({
-	ok: true,
-	value
-});
-function symbols(host) {
-	const port = Reflect.get(host, symbolsKey);
-	if (typeof port?.resolveFor === "function" || typeof port?.resolve === "function" && typeof port.menuItems === "function") return port;
-}
-function functions(host) {
-	const port = Reflect.get(host, functionsKey);
-	if (typeof port?.resolve === "function" && (typeof port.callResult === "function" || typeof port.call === "function")) return port;
-}
+/** Older providers have a menu of events but cannot tell who may use them. */
+var symbols = (host) => symbolsOf(host)?.resolveFor && symbolsOf(host);
 function nativeEvent(host, thread) {
 	return Reflect.get(host, nativeEventsKey)?.eventOf?.(thread);
 }
 function resolve(host, targets, target, event) {
-	if (!targets.has(target)) return error("NO_TARGET");
-	const port = symbols(host);
-	if (!port) return error("UNAVAILABLE");
+	if (!targets.has(target)) return failure("NO_TARGET");
 	const value = typeof event === "object" && event !== null && "symbolId" in event ? { $symbol: event.symbolId } : event;
 	try {
-		let symbol;
-		if (port.resolveFor) {
-			const result = port.resolveFor(value, {
-				callerTargetId: target.id,
-				use: "event"
-			});
-			if (!result.ok) return error(result.code);
-			symbol = result.value;
-		} else {
-			const found = port.resolve?.(value);
-			if (!found) return error("NOT_FOUND");
-			if (found.scope !== "global") {
-				const owner = targets.original(target);
-				if (!owner || found.scope !== "sprite" || found.ownerId !== owner.id) return error("OUT_OF_SCOPE");
-			}
-			symbol = found;
-		}
-		if (symbol.kind !== "symbol" || symbol.use !== "event") return error("WRONG_USE");
-		return typeof symbol.id === "string" && symbol.id ? success(symbol.id) : error("INVALID_SYMBOL");
+		const result = resolveSymbol(host, value, {
+			callerTargetId: target.id,
+			use: "event"
+		});
+		return result.ok ? success(result.value.id) : failure(result.code);
 	} catch {
-		return error("UNAVAILABLE");
+		return failure("UNAVAILABLE");
 	}
 }
-async function invoke(calls, handler, origin, owner, context, attach, stop) {
+async function invoke(host, handler, origin, owner, context, attach) {
 	const { signal, data } = context;
-	const source = calls.resolve(handler, owner.id);
+	const source = functionsOf(host)?.resolve(handler, owner.id);
 	if (!source || source.targetId !== origin.targetId || source.blockId !== origin.blockId) return "failed";
 	const args = source.parameters && !Object.keys(source.parameters.properties ?? {}).length ? [] : [data];
 	let detach;
-	let thread;
-	const abort = () => {
-		if (thread) stop?.(thread);
-	};
-	const onThread = (current) => {
-		thread = current;
-		if (!signal.aborted) detach = attach(current);
-		else if (!calls.callResult) abort();
-	};
 	try {
-		if (calls.callResult) {
-			const result = await calls.callResult(handler, args, owner.id, {
-				signal,
-				onThread
-			});
-			return result.ok ? "completed" : result.code === "CANCELLED" ? "cancelled" : "failed";
-		}
-		signal.addEventListener("abort", abort, { once: true });
-		await calls.call(handler, args, owner.id, { onThread });
-		return signal.aborted ? "cancelled" : "completed";
+		const result = await callFunction(host, handler, args, owner.id, {
+			signal,
+			onThread(thread) {
+				if (!signal.aborted) detach = attach(thread);
+			}
+		});
+		return result.ok ? "completed" : result.code === "CANCELLED" ? "cancelled" : "failed";
 	} finally {
-		signal.removeEventListener("abort", abort);
 		detach?.();
 	}
 }
@@ -233,7 +294,6 @@ var TargetIndex = class {
 		this.host = host;
 		this.length = 0;
 		this.positions = /* @__PURE__ */ new WeakMap();
-		this.originals = /* @__PURE__ */ new WeakMap();
 		this.removed = /* @__PURE__ */ new WeakSet();
 	}
 	reset() {
@@ -246,13 +306,11 @@ var TargetIndex = class {
 			this.list = targets;
 			this.length = 0;
 			this.positions = /* @__PURE__ */ new WeakMap();
-			this.originals = /* @__PURE__ */ new WeakMap();
 		}
 		for (; this.length < targets.length; this.length++) {
 			const target = targets[this.length];
 			if (this.removed.has(target)) continue;
 			this.positions.set(target, this.length);
-			if (target.isOriginal !== false && target.sprite) this.originals.set(target.sprite, target);
 		}
 		return targets;
 	}
@@ -265,18 +323,12 @@ var TargetIndex = class {
 		this.sync();
 		return this.positions.has(target);
 	}
-	original(target) {
-		if (target.isOriginal !== false) return target;
-		const owner = target.sprite && this.originals.get(target.sprite);
-		return owner && this.has(owner) ? owner : void 0;
-	}
 	isRemoved(target) {
 		return this.removed.has(target);
 	}
 	remove(target) {
 		this.removed.add(target);
 		this.positions.delete(target);
-		if (target.sprite && this.originals.get(target.sprite) === target) this.originals.delete(target.sprite);
 		this.list = void 0;
 	}
 };
@@ -448,7 +500,7 @@ function installEvents(host) {
 		const live = () => !disposed && !resetting && ports.get(owner) === port && targets.has(owner);
 		function lookup(input) {
 			checkProvider();
-			return live() ? resolve(host, targets, owner, input) : error("NO_TARGET");
+			return live() ? resolve(host, targets, owner, input) : failure("NO_TARGET");
 		}
 		function remove(entry) {
 			if (!owned.delete(entry)) return false;
@@ -467,7 +519,7 @@ function installEvents(host) {
 		}
 		function register(symbolId, receiverId, kind, options, handle) {
 			const settings = limits(options);
-			if (!settings) return error("INVALID_LIMIT");
+			if (!settings) return failure("INVALID_LIMIT");
 			const entry = {
 				owner,
 				info: Object.freeze({
@@ -482,7 +534,7 @@ function installEvents(host) {
 			if (kind === "targeted") {
 				const bySymbol = targeted.get(owner) ?? /* @__PURE__ */ new Map();
 				const hats = bySymbol.get(symbolId) ?? /* @__PURE__ */ new Map();
-				if (hats.has(receiverId)) return error("DUPLICATE");
+				if (hats.has(receiverId)) return failure("DUPLICATE");
 				hats.set(receiverId, entry);
 				bySymbol.set(symbolId, hats);
 				targeted.set(owner, bySymbol);
@@ -530,19 +582,19 @@ function installEvents(host) {
 			return ticket;
 		}
 		async function dispatch(event, data, wait, caller, target) {
-			if (caller && !caller.queue.active.has(caller)) return error("CANCELLED");
+			if (caller && !caller.queue.active.has(caller)) return failure("CANCELLED");
 			const symbol = lookup(event);
 			if (!symbol.ok) return symbol;
 			if (target) {
-				if (!targetedProvider) return error("UNAVAILABLE");
+				if (!targetedProvider) return failure("UNAVAILABLE");
 				const dest = resolve(host, targets, target, { symbolId: symbol.value });
 				if (!dest.ok) return dest;
-				if (dest.value !== symbol.value) return error("INVALID_SYMBOL");
+				if (dest.value !== symbol.value) return failure("INVALID_SYMBOL");
 			}
 			const snapshot = candidates(symbol.value, target);
 			for (const { queue } of snapshot) {
 				const reason = queue.refusal(caller, wait, true);
-				if (reason) return error(reason);
+				if (reason) return failure(reason);
 			}
 			const id = "delivery-" + ++sequence;
 			const tickets = snapshot.map((entry) => submit(entry, id, data, caller, wait));
@@ -564,20 +616,20 @@ function installEvents(host) {
 		function inspect(event, dynamic) {
 			const symbol = lookup(event);
 			if (!symbol.ok) return symbol;
-			if (dynamic && !functions(host)) return error("UNAVAILABLE");
+			if (dynamic && !functionsOf(host)) return failure("UNAVAILABLE");
 			return success(Object.freeze([...entries].filter((entry) => matches(entry, symbol.value) && entry.info.kind === "subscription" === dynamic).map((entry) => entry.info)));
 		}
 		const port = {
 			send: (event, data) => dispatch(event, data, false),
 			sendAndWait: (event, data) => dispatch(event, data, true),
-			deliverTo: (target, event, data) => target ? dispatch(event, data, false, void 0, target) : Promise.resolve(error("NO_TARGET")),
+			deliverTo: (target, event, data) => target ? dispatch(event, data, false, void 0, target) : Promise.resolve(failure("NO_TARGET")),
 			receive(event, blockId, receiver, options = {}) {
 				const symbol = lookup(event);
 				if (!symbol.ok) return symbol;
-				if (options.targeted && !targetedProvider) return error("UNAVAILABLE");
+				if (options.targeted && !targetedProvider) return failure("UNAVAILABLE");
 				const kind = options.targeted ? "targeted" : "hat";
 				if (kind === "hat") {
-					for (const { info } of owned) if (info.kind === kind && info.receiverId === blockId && info.symbolId === symbol.value) return error("DUPLICATE");
+					for (const { info } of owned) if (info.kind === kind && info.receiverId === blockId && info.symbolId === symbol.value) return failure("DUPLICATE");
 				}
 				const entry = register(symbol.value, blockId, kind, options, async (context) => {
 					await receiver(context);
@@ -592,25 +644,25 @@ function installEvents(host) {
 			subscribe(event, handler, options = {}) {
 				const symbol = lookup(event);
 				if (!symbol.ok) return symbol;
-				const calls = functions(host);
-				if (!calls) return error("UNAVAILABLE");
-				if (typeof handler !== "string") return error("INVALID_FUNCTION");
+				const calls = functionsOf(host);
+				if (!calls) return failure("UNAVAILABLE");
+				if (typeof handler !== "string") return failure("INVALID_FUNCTION");
 				let origin;
 				try {
 					const source = calls.resolve(handler, owner.id);
-					if (!source) return error("NOT_FOUND");
+					if (!source) return failure("NOT_FOUND");
 					const { targetId, blockId } = source;
 					origin = {
 						targetId,
 						blockId
 					};
 				} catch {
-					return error("INVALID_FUNCTION");
+					return failure("INVALID_FUNCTION");
 				}
 				const id = "subscription-" + ++sequence;
 				const entry = register(symbol.value, id, "subscription", options, (context) => {
-					if (functions(host) !== calls) return Promise.resolve("cancelled");
-					return invoke(calls, handler, origin, owner, context, (thread) => events.attachContext(thread, context), (thread) => host._stopThread?.(thread));
+					if (functionsOf(host) !== calls) return Promise.resolve("cancelled");
+					return invoke(host, handler, origin, owner, context, (thread) => events.attachContext(thread, context));
 				});
 				if (!entry.ok) return entry;
 				const key = Array.from(crypto.getRandomValues(/* @__PURE__ */ new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -729,13 +781,7 @@ function installEvents(host) {
 		targets.remove(target);
 		ports.get(target)?.dispose();
 	};
-	const listeners = [
-		["PROJECT_STOP_ALL", reset],
-		["PROJECT_LOADED", reset],
-		["PROJECT_START", reset],
-		["targetWasRemoved", removeTarget],
-		["BEFORE_EXECUTE", checkProvider]
-	];
+	let stop = () => void 0;
 	const events = {
 		version: 1,
 		forTarget,
@@ -766,7 +812,7 @@ function installEvents(host) {
 			return {
 				events,
 				targeted: events && !!targetedProvider,
-				dynamicSubscription: events && !!functions(host)
+				dynamicSubscription: events && !!functionsOf(host)
 			};
 		},
 		dispose() {
@@ -774,8 +820,7 @@ function installEvents(host) {
 			disposed = true;
 			observers.clear();
 			reset();
-			const off = host.off ?? host.removeListener;
-			for (const [name, listener] of listeners) off?.call(host, name, listener);
+			stop();
 			if (Reflect.get(host, EVENTS_PORT) === events) Reflect.deleteProperty(host, EVENTS_PORT);
 		}
 	};
@@ -784,7 +829,13 @@ function installEvents(host) {
 		value: events,
 		configurable: true
 	});
-	if (host.off || host.removeListener) for (const [name, listener] of listeners) host.on?.(name, listener);
+	if (host.off || host.removeListener) stop = listen(host, {
+		PROJECT_STOP_ALL: reset,
+		PROJECT_LOADED: reset,
+		PROJECT_START: reset,
+		targetWasRemoved: removeTarget,
+		BEFORE_EXECUTE: checkProvider
+	});
 	return events;
 }
 // src/vm-hats.ts
@@ -793,7 +844,6 @@ function connectHats(vm, service, opcode) {
 	const hats = /* @__PURE__ */ new Map();
 	const running = /* @__PURE__ */ new Map();
 	const targets = new TargetIndex(vm);
-	let provider;
 	let stopWatching;
 	let dirty = true;
 	let previous;
@@ -804,24 +854,20 @@ function connectHats(vm, service, opcode) {
 		dirty = true;
 	};
 	const hat = opcode("whenReceived");
-	function registerMenus() {
-		const next = symbols(vm);
-		if (provider === next) return;
+	const menus = eventMenus([{
+		opcode: hat,
+		field: "EVENT"
+	}, {
+		opcode: opcode("menu_events"),
+		field: "events"
+	}], (provider) => {
 		stopWatching?.();
-		provider = next;
 		dirty = true;
-		stopWatching = next?.onChange?.(invalidate);
-		next?.registerMenu?.({
-			opcode: hat,
-			field: "EVENT",
-			use: "event"
-		});
-		next?.registerMenu?.({
-			opcode: opcode("menu_events"),
-			field: "events",
-			use: "event"
-		});
-	}
+		stopWatching = provider?.onChange?.(invalidate);
+	});
+	const registerMenus = () => {
+		menus(vm);
+	};
 	function launch(target, blockId, context) {
 		const engine = vm.getThreadExecutionPort?.();
 		if (!engine || !vm.threads) throw Error("UNAVAILABLE");
@@ -872,7 +918,7 @@ function connectHats(vm, service, opcode) {
 			const blocks = target.blocks;
 			const registrations = hats.get(target) ?? /* @__PURE__ */ new Map();
 			const seen = /* @__PURE__ */ new Set();
-			if (provider && blocks?.getScripts && launchable) for (const blockId of blocks.getScripts()) {
+			if (symbolsOf(vm) && blocks?.getScripts && launchable) for (const blockId of blocks.getScripts()) {
 				const block = blocks.getBlock(blockId);
 				if (block?.opcode !== hat) continue;
 				const value = block.fields?.EVENT?.value;
@@ -908,23 +954,21 @@ function connectHats(vm, service, opcode) {
 		const active = new Set(vm.threads);
 		for (const [thread, finish] of running) if (thread.isKilled || !active.has(thread)) finish();
 	}
-	const listeners = [
-		["BEFORE_EXECUTE", sync],
-		["AFTER_EXECUTE", step],
-		["PROJECT_CHANGED", invalidate],
-		["PROJECT_LOADED", invalidate],
-		["PROJECT_STOP_ALL", invalidate],
-		["PROJECT_START", invalidate],
-		["targetWasRemoved", invalidate]
-	];
-	for (const [name, listener] of listeners) vm.on?.(name, listener);
+	const stop = listen(vm, {
+		BEFORE_EXECUTE: sync,
+		AFTER_EXECUTE: step,
+		PROJECT_CHANGED: invalidate,
+		PROJECT_LOADED: invalidate,
+		PROJECT_STOP_ALL: invalidate,
+		PROJECT_START: invalidate,
+		targetWasRemoved: invalidate
+	});
 	sync();
 	return {
 		sync,
 		registerMenus,
 		dispose() {
-			const off = vm.off ?? vm.removeListener;
-			for (const [name, listener] of listeners) off?.call(vm, name, listener);
+			stop();
 			stopWatching?.();
 			for (const registrations of hats.values()) for (const entry of registrations.values()) entry.remove();
 			hats.clear();
@@ -937,6 +981,7 @@ var EventsExtension = class {
 		this.scratch = scratch;
 		this.api = api;
 		this.ownsEvents = false;
+		this.stop = () => void 0;
 		this.errors = /* @__PURE__ */ new WeakMap();
 		this.reset = () => {
 			this.errors = /* @__PURE__ */ new WeakMap();
@@ -948,53 +993,28 @@ var EventsExtension = class {
 		this.ownsEvents = !existing;
 		const service = existing ?? installEvents(runtime);
 		this.events = service;
-		this.hats = connectHats(runtime, service, (local) => scratch.extensions.projectOpcode?.(local) ?? extensionConfig.id + "_" + local);
-		runtime.on?.("PROJECT_LOADED", this.reset);
-		runtime.on?.("PROJECT_STOP_ALL", this.reset);
+		this.hats = connectHats(runtime, service, (local) => projectOpcode(scratch, extensionConfig.id, local));
+		this.stop = listen(runtime, {
+			PROJECT_LOADED: this.reset,
+			PROJECT_STOP_ALL: this.reset
+		});
 	}
 	dispose() {
-		const vm = this.scratch.vm?.runtime;
-		if (vm) {
-			const off = vm.off ?? vm.removeListener;
-			off?.call(vm, "PROJECT_LOADED", this.reset);
-			off?.call(vm, "PROJECT_STOP_ALL", this.reset);
-		}
+		this.stop();
 		this.hats?.dispose();
 		if (this.ownsEvents) this.events?.dispose();
 		this.reset();
 	}
-	get japanese() {
-		return this.scratch.translate.language?.split("-")[0] === "ja";
-	}
 	getInfo() {
 		this.hats?.registerMenus();
 		return {
-			id: extensionConfig.id,
-			name: this.japanese ? "イベント" : this.scratch.translate(block_definitions_default.extensionName),
-			docsURI: extensionConfig.docsURI,
-			blockIconURI: extensionConfig.blockIconURI,
-			menus: block_definitions_default.menus,
-			blocks: block_definitions_default.blocks.map((block) => ({
-				opcode: block.opcode,
-				...block.blockType === "EVENT" ? { isEdgeActivated: false } : {},
-				blockType: this.scratch.BlockType[block.blockType] ?? "event",
-				text: this.japanese ? block.ja : this.scratch.translate(block.text),
-				arguments: Object.fromEntries(Object.entries(block.arguments).map(([name, arg]) => [name, {
-					...arg,
-					type: this.scratch.ArgumentType.STRING
-				}]))
-			}))
+			...describeExtension(this.scratch, extensionConfig, block_definitions_default, "イベント"),
+			menus: block_definitions_default.menus
 		};
 	}
 	eventMenu() {
 		this.hats?.registerMenus();
-		const vm = this.scratch.vm;
-		const target = vm?.editingTarget ?? vm?.runtime.getEditingTarget?.();
-		const items = vm && target && symbols(vm.runtime)?.menuItems?.(target.id, "event");
-		return items?.length ? items : [{
-			text: this.japanese ? "イベントなし" : "(no events)",
-			value: ""
-		}];
+		return eventMenu(this.scratch);
 	}
 	hasProvider() {
 		return this.api != null || !!this.events?.capabilities().events;
@@ -1039,17 +1059,13 @@ var EventsExtension = class {
 		this.result(thread, port ? "" : "UNAVAILABLE");
 	}
 };
-Object.freeze({
-	formatVersion: 1,
-	id: extensionConfig.id,
-	unsandboxed: extensionConfig.unsandboxed ? "required" : "not-needed"
-});
+moduleMetadata(extensionConfig);
 /** The host owns the provider and registers the extension explicitly. */
 function createExtension(scratch, api) {
 	return new EventsExtension(scratch, api);
 }
 // src/index.ts
-if (extensionConfig.unsandboxed && !Scratch.extensions.unsandboxed) throw new Error(`${extensionConfig.name} must run unsandboxed.`);
+requireUnsandboxed(Scratch, extensionConfig);
 Scratch.extensions.register(createExtension(Scratch));
 
 })(Scratch);

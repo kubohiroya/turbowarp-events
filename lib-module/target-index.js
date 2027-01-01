@@ -4,7 +4,6 @@ export class TargetIndex {
         this.host = host;
         this.length = 0;
         this.positions = new WeakMap();
-        this.originals = new WeakMap();
         this.removed = new WeakSet();
     }
     reset() {
@@ -17,15 +16,12 @@ export class TargetIndex {
             this.list = targets;
             this.length = 0;
             this.positions = new WeakMap();
-            this.originals = new WeakMap();
         }
         for (; this.length < targets.length; this.length++) {
             const target = targets[this.length];
             if (this.removed.has(target))
                 continue;
             this.positions.set(target, this.length);
-            if (target.isOriginal !== false && target.sprite)
-                this.originals.set(target.sprite, target);
         }
         return targets;
     }
@@ -41,12 +37,6 @@ export class TargetIndex {
         this.sync();
         return this.positions.has(target);
     }
-    original(target) {
-        if (target.isOriginal !== false)
-            return target;
-        const owner = target.sprite && this.originals.get(target.sprite);
-        return owner && this.has(owner) ? owner : undefined;
-    }
     isRemoved(target) {
         return this.removed.has(target);
     }
@@ -54,8 +44,6 @@ export class TargetIndex {
         // The removal event can occur inside Array.filter, before the VM swaps arrays.
         this.removed.add(target);
         this.positions.delete(target);
-        if (target.sprite && this.originals.get(target.sprite) === target)
-            this.originals.delete(target.sprite);
         this.list = undefined;
     }
 }

@@ -1,12 +1,13 @@
+import { listen } from '@kubohiroya/turbowarp-runtime-adapter/extension';
+import { eventMenus, symbolsOf } from '@kubohiroya/turbowarp-runtime-adapter/ports';
 import { ReceiverCancelled } from './receiver-queue.js';
 import { TargetIndex } from './target-index.js';
-import { resolve, symbols } from './providers.js';
+import { resolve } from './providers.js';
 /** Index top-level event hats without evaluating a script or restarting an existing thread. */
 export function connectHats(vm, service, opcode) {
     const hats = new Map();
     const running = new Map();
     const targets = new TargetIndex(vm);
-    let provider;
     let stopWatching;
     let dirty = true;
     let previous;
@@ -15,18 +16,13 @@ export function connectHats(vm, service, opcode) {
     let launchable = false;
     const invalidate = () => { dirty = true; };
     const hat = opcode('whenReceived');
-    function registerMenus() {
-        const next = symbols(vm);
-        if (provider === next)
-            return;
+    // Literal menu fields and the shadow of a reporter-capable input have different opcodes.
+    const menus = eventMenus([{ opcode: hat, field: 'EVENT' }, { opcode: opcode('menu_events'), field: 'events' }], provider => {
         stopWatching?.();
-        provider = next;
         dirty = true;
-        stopWatching = next?.onChange?.(invalidate);
-        // Literal menu fields and the shadow of a reporter-capable input have different opcodes.
-        next?.registerMenu?.({ opcode: hat, field: 'EVENT', use: 'event' });
-        next?.registerMenu?.({ opcode: opcode('menu_events'), field: 'events', use: 'event' });
-    }
+        stopWatching = provider?.onChange?.(invalidate);
+    });
+    const registerMenus = () => { menus(vm); };
     function launch(target, blockId, context) {
         const engine = vm.getThreadExecutionPort?.();
         if (!engine || !vm.threads)
@@ -89,7 +85,7 @@ export function connectHats(vm, service, opcode) {
             const blocks = target.blocks;
             const registrations = hats.get(target) ?? new Map();
             const seen = new Set();
-            if (provider && blocks?.getScripts && launchable) {
+            if (symbolsOf(vm) && blocks?.getScripts && launchable) {
                 for (const blockId of blocks.getScripts()) {
                     const block = blocks.getBlock(blockId);
                     if (block?.opcode !== hat)
@@ -133,20 +129,15 @@ export function connectHats(vm, service, opcode) {
             if (thread.isKilled || !active.has(thread))
                 finish();
     }
-    const listeners = [
-        ['BEFORE_EXECUTE', sync], ['AFTER_EXECUTE', step], ['PROJECT_CHANGED', invalidate],
-        ['PROJECT_LOADED', invalidate], ['PROJECT_STOP_ALL', invalidate], ['PROJECT_START', invalidate],
-        ['targetWasRemoved', invalidate]
-    ];
-    for (const [name, listener] of listeners)
-        vm.on?.(name, listener);
+    const stop = listen(vm, {
+        BEFORE_EXECUTE: sync, AFTER_EXECUTE: step, PROJECT_CHANGED: invalidate, PROJECT_LOADED: invalidate,
+        PROJECT_STOP_ALL: invalidate, PROJECT_START: invalidate, targetWasRemoved: invalidate
+    });
     sync();
     return {
         sync, registerMenus,
         dispose() {
-            const off = vm.off ?? vm.removeListener;
-            for (const [name, listener] of listeners)
-                off?.call(vm, name, listener);
+            stop();
             stopWatching?.();
             for (const registrations of hats.values())
                 for (const entry of registrations.values())

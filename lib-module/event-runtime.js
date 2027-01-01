@@ -1,3 +1,4 @@
+import { listen } from '@kubohiroya/turbowarp-runtime-adapter/extension';
 import { error, functions, invoke, resolve, success, symbols } from './providers.js';
 import { TargetIndex } from './target-index.js';
 import { limits, ReceiverQueue } from './receiver-queue.js';
@@ -240,7 +241,7 @@ export function installEvents(host) {
                 const entry = register(symbol.value, id, 'subscription', options, context => {
                     if (functions(host) !== calls)
                         return Promise.resolve('cancelled');
-                    return invoke(calls, handler, origin, owner, context, thread => events.attachContext(thread, context), thread => host._stopThread?.(thread));
+                    return invoke(host, handler, origin, owner, context, thread => events.attachContext(thread, context));
                 });
                 if (!entry.ok)
                     return entry;
@@ -368,10 +369,7 @@ export function installEvents(host) {
         targets.remove(target);
         ports.get(target)?.dispose();
     };
-    const listeners = [
-        ['PROJECT_STOP_ALL', reset], ['PROJECT_LOADED', reset], ['PROJECT_START', reset],
-        ['targetWasRemoved', removeTarget], ['BEFORE_EXECUTE', checkProvider]
-    ];
+    let stop = () => undefined;
     const events = {
         version: 1, forTarget, reset,
         get registrationEpoch() { return registrationEpoch; },
@@ -402,9 +400,7 @@ export function installEvents(host) {
             disposed = true;
             observers.clear();
             reset();
-            const off = host.off ?? host.removeListener;
-            for (const [name, listener] of listeners)
-                off?.call(host, name, listener);
+            stop();
             if (Reflect.get(host, EVENTS_PORT) === events)
                 Reflect.deleteProperty(host, EVENTS_PORT);
         }
@@ -412,8 +408,10 @@ export function installEvents(host) {
     Object.freeze(events);
     Object.defineProperty(host, EVENTS_PORT, { value: events, configurable: true });
     if (host.off || host.removeListener) {
-        for (const [name, listener] of listeners)
-            host.on?.(name, listener);
+        stop = listen(host, {
+            PROJECT_STOP_ALL: reset, PROJECT_LOADED: reset, PROJECT_START: reset,
+            targetWasRemoved: removeTarget, BEFORE_EXECUTE: checkProvider
+        });
     }
     return events;
 }
