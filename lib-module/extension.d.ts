@@ -14,16 +14,12 @@ export declare class EventsExtension implements TurboWarpExtension {
     private readonly events?;
     private readonly ownsEvents;
     private readonly hats?;
+    private stop;
     private errors;
     constructor(scratch: ScratchApi, api?: EventPort | undefined);
     private reset;
     dispose(): void;
-    private get japanese();
     getInfo(): {
-        id: string;
-        name: string;
-        docsURI: string;
-        blockIconURI: string;
         menus: {
             events: {
                 acceptReporters: boolean;
@@ -38,18 +34,15 @@ export declare class EventsExtension implements TurboWarpExtension {
                 items: string[];
             };
         };
+        id: string;
+        name: string;
+        docsURI: string | undefined;
+        blockIconURI: string | undefined;
         blocks: {
             blockType: string;
             text: string;
-            arguments: {
-                [k: string]: {
-                    type: string;
-                    defaultValue: string;
-                } | {
-                    type: string;
-                    menu: string;
-                };
-            };
+            arguments: Record<string, import("@kubohiroya/turbowarp-runtime-adapter/extension").DescribedArgument>;
+            branchCount?: number;
             isEdgeActivated?: boolean;
             opcode: string;
         }[];

@@ -1,13 +1,16 @@
+import { describeExtension, listen, projectOpcode } from '@kubohiroya/turbowarp-runtime-adapter/extension';
+import { eventMenu } from '@kubohiroya/turbowarp-runtime-adapter/ports';
 import { extensionConfig } from './config.js';
 import definitions from './block-definitions.json' with { type: 'json' };
 import { EVENTS_PORT, installEvents } from './event-runtime.js';
 import { connectHats } from './vm-hats.js';
-import { nativeEvent, symbols } from './providers.js';
+import { nativeEvent } from './providers.js';
 export class EventsExtension {
     constructor(scratch, api) {
         this.scratch = scratch;
         this.api = api;
         this.ownsEvents = false;
+        this.stop = () => undefined;
         this.errors = new WeakMap();
         this.reset = () => { this.errors = new WeakMap(); };
         const runtime = scratch.vm?.runtime;
@@ -19,44 +22,26 @@ export class EventsExtension {
         this.ownsEvents = !existing;
         const service = existing ?? installEvents(runtime);
         this.events = service;
-        this.hats = connectHats(runtime, service, local => scratch.extensions.projectOpcode?.(local) ?? extensionConfig.id + '_' + local);
-        runtime.on?.('PROJECT_LOADED', this.reset);
-        runtime.on?.('PROJECT_STOP_ALL', this.reset);
+        this.hats = connectHats(runtime, service, local => projectOpcode(scratch, extensionConfig.id, local));
+        this.stop = listen(runtime, { PROJECT_LOADED: this.reset, PROJECT_STOP_ALL: this.reset });
     }
     dispose() {
-        const vm = this.scratch.vm?.runtime;
-        if (vm) {
-            const off = vm.off ?? vm.removeListener;
-            off?.call(vm, 'PROJECT_LOADED', this.reset);
-            off?.call(vm, 'PROJECT_STOP_ALL', this.reset);
-        }
+        this.stop();
         this.hats?.dispose();
         if (this.ownsEvents)
             this.events?.dispose();
         this.reset();
     }
-    get japanese() { return this.scratch.translate.language?.split('-')[0] === 'ja'; }
     getInfo() {
         this.hats?.registerMenus();
         return {
-            id: extensionConfig.id, name: this.japanese ? 'イベント' : this.scratch.translate(definitions.extensionName),
-            docsURI: extensionConfig.docsURI, blockIconURI: extensionConfig.blockIconURI,
-            menus: definitions.menus,
-            blocks: definitions.blocks.map(block => ({
-                opcode: block.opcode,
-                ...(block.blockType === 'EVENT' ? { isEdgeActivated: false } : {}),
-                blockType: this.scratch.BlockType[block.blockType] ?? 'event',
-                text: this.japanese ? block.ja : this.scratch.translate(block.text),
-                arguments: Object.fromEntries(Object.entries(block.arguments).map(([name, arg]) => [name, { ...arg, type: this.scratch.ArgumentType.STRING }]))
-            }))
+            ...describeExtension(this.scratch, extensionConfig, definitions, 'イベント'),
+            menus: definitions.menus
         };
     }
     eventMenu() {
         this.hats?.registerMenus();
-        const vm = this.scratch.vm;
-        const target = vm?.editingTarget ?? vm?.runtime.getEditingTarget?.();
-        const items = vm && target && symbols(vm.runtime)?.menuItems?.(target.id, 'event');
-        return items?.length ? items : [{ text: this.japanese ? 'イベントなし' : '(no events)', value: '' }];
+        return eventMenu(this.scratch);
     }
     hasProvider() { return this.api != null || !!this.events?.capabilities().events; }
     lastError(_, util) { return this.errors.get(util.thread) ?? ''; }

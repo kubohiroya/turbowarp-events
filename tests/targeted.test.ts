@@ -102,11 +102,13 @@ it('keeps ordinary hats, subscriptions and inspection separate from direct deliv
   expect(unwrap(await first.deliverTo(destination, event, 2)).accepted).toBe(0);
 });
 
-it('uses the indexed original for private symbols and accepts appended targets only after insertion', async () => {
+it('asks for the target that receives and accepts appended targets only after insertion', async () => {
   const {host, destination, original, service, last, first, stats} = fixture(1000);
   const next = {...destination, id: 'next'};
-  const lookup = vi.fn(() => ({kind: 'symbol', id: 'hit', use: 'event', scope: 'sprite', ownerId: original.id}));
-  Reflect.set(host, key, {resolve: lookup, menuItems: () => []});
+  // The symbol is only for the sprite of `original`.
+  const own = new Set([original.id, destination.id, next.id]);
+  Reflect.set(host, key, {resolveFor: (_: unknown, {callerTargetId}: {callerTargetId: string}) =>
+    own.has(callerTargetId) ? {ok: true, value: {id: 'hit'}} : {ok: false, code: 'OUT_OF_SCOPE'}});
   host.emit('targetWasCreated', next);
   expect(await last.deliverTo(next, event, 0)).toMatchObject({code: 'NO_TARGET'});
   host.targets.push(next);
@@ -117,7 +119,7 @@ it('uses the indexed original for private symbols and accepts appended targets o
   expect(unwrap(await last.deliverTo(next, event, 0)).accepted).toBe(1);
   expect(stats.reads).toBeLessThan(20);
   expect(received).toHaveBeenCalledOnce();
-  host.emit('targetWasRemoved', original);
+  own.clear();
   expect(await last.deliverTo(next, event, 0)).toMatchObject({code: 'OUT_OF_SCOPE'});
 });
 

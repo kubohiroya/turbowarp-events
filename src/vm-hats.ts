@@ -1,8 +1,10 @@
+import {listen} from '@kubohiroya/turbowarp-runtime-adapter/extension';
+import {eventMenus, symbolsOf} from '@kubohiroya/turbowarp-runtime-adapter/ports';
 import type {Context, EventHost, Target} from './api.js';
 import type {Events, TargetEvents} from './event-runtime.js';
 import {ReceiverCancelled} from './receiver-queue.js';
 import {TargetIndex} from './target-index.js';
-import {resolve, symbols} from './providers.js';
+import {resolve} from './providers.js';
 
 type Thread = {isKilled?: boolean};
 type Block = {opcode: string; fields?: Record<string, {value: unknown}>};
@@ -23,7 +25,6 @@ export function connectHats(vm: EventVM, service: Events, opcode: (local: string
   const hats = new Map<Target, Map<string, Registration>>();
   const running = new Map<Thread, () => void>();
   const targets = new TargetIndex(vm);
-  let provider: ReturnType<typeof symbols>;
   let stopWatching: (() => void) | undefined;
   let dirty = true;
   let previous: EventVM['targets'] | undefined;
@@ -33,17 +34,13 @@ export function connectHats(vm: EventVM, service: Events, opcode: (local: string
   const invalidate = () => { dirty = true; };
   const hat = opcode('whenReceived');
 
-  function registerMenus() {
-    const next = symbols(vm);
-    if (provider === next) return;
+  // Literal menu fields and the shadow of a reporter-capable input have different opcodes.
+  const menus = eventMenus([{opcode: hat, field: 'EVENT'}, {opcode: opcode('menu_events'), field: 'events'}], provider => {
     stopWatching?.();
-    provider = next;
     dirty = true;
-    stopWatching = next?.onChange?.(invalidate);
-    // Literal menu fields and the shadow of a reporter-capable input have different opcodes.
-    next?.registerMenu?.({opcode: hat, field: 'EVENT', use: 'event'});
-    next?.registerMenu?.({opcode: opcode('menu_events'), field: 'events', use: 'event'});
-  }
+    stopWatching = provider?.onChange?.(invalidate);
+  });
+  const registerMenus = () => { menus(vm); };
 
   function launch(target: Target, blockId: string, context: Context): Promise<void> {
     const engine = vm.getThreadExecutionPort?.();
@@ -95,7 +92,7 @@ export function connectHats(vm: EventVM, service: Events, opcode: (local: string
       const blocks = target.blocks;
       const registrations = hats.get(target) ?? new Map<string, Registration>();
       const seen = new Set<string>();
-      if (provider && blocks?.getScripts && launchable) {
+      if (symbolsOf(vm) && blocks?.getScripts && launchable) {
         for (const blockId of blocks.getScripts()) {
           const block = blocks.getBlock(blockId);
           if (block?.opcode !== hat) continue;
@@ -130,18 +127,15 @@ export function connectHats(vm: EventVM, service: Events, opcode: (local: string
     const active = new Set(vm.threads);
     for (const [thread, finish] of running) if (thread.isKilled || !active.has(thread)) finish();
   }
-  const listeners = [
-    ['BEFORE_EXECUTE', sync], ['AFTER_EXECUTE', step], ['PROJECT_CHANGED', invalidate],
-    ['PROJECT_LOADED', invalidate], ['PROJECT_STOP_ALL', invalidate], ['PROJECT_START', invalidate],
-    ['targetWasRemoved', invalidate]
-  ] as const;
-  for (const [name, listener] of listeners) vm.on?.(name, listener);
+  const stop = listen(vm, {
+    BEFORE_EXECUTE: sync, AFTER_EXECUTE: step, PROJECT_CHANGED: invalidate, PROJECT_LOADED: invalidate,
+    PROJECT_STOP_ALL: invalidate, PROJECT_START: invalidate, targetWasRemoved: invalidate
+  });
   sync();
   return {
     sync, registerMenus,
     dispose() {
-      const off = vm.off ?? vm.removeListener;
-      for (const [name, listener] of listeners) off?.call(vm, name, listener);
+      stop();
       stopWatching?.();
       for (const registrations of hats.values()) for (const entry of registrations.values()) entry.remove();
       hats.clear();
