@@ -8,7 +8,7 @@
 (function (Scratch) {
   'use strict';
 
-// node_modules/.pnpm/@kubohiroya+turbowarp-runtime-adapter@0.7.2/node_modules/@kubohiroya/turbowarp-runtime-adapter/dist/extension.js
+// node_modules/.pnpm/@kubohiroya+turbowarp-runtime-adapter@0.8.1/node_modules/@kubohiroya/turbowarp-runtime-adapter/dist/extension.js
 /** What every extension of the family needs to describe itself to TurboWarp. No DOM and no VM. */
 /** What an entry for bundles says about the extension before there is a host. */
 var moduleMetadata = ({ id, unsandboxed }) => Object.freeze({
@@ -74,7 +74,7 @@ var extensionConfig = Object.freeze({
 	docsURI: "https://github.com/kubohiroya/turbowarp-events#readme",
 	blockIconURI: "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3Qgd2lkdGg9IjQ4IiBoZWlnaHQ9IjQ4IiByeD0iMTIiIGZpbGw9IiM2RDQyQkQiLz48ZyBzdHJva2U9IndoaXRlIiBmaWxsPSJub25lIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHN0cm9rZS13aWR0aD0iMyI+PHBhdGggZD0iTTI2IDYgMTIgMjZoMTBsLTEgMTYgMTUtMjJIMjVaIi8+PC9nPjwvc3ZnPgo="
 });
-// node_modules/.pnpm/@kubohiroya+turbowarp-runtime-adapter@0.7.2/node_modules/@kubohiroya/turbowarp-runtime-adapter/dist/ports.js
+// node_modules/.pnpm/@kubohiroya+turbowarp-runtime-adapter@0.8.1/node_modules/@kubohiroya/turbowarp-runtime-adapter/dist/ports.js
 /**
 * How an extension uses the symbols of Named Values and the functions of Named Functions. Those two decide who may use
 * what; nothing here repeats their rules. Ports are looked up at each use, so the order of loading does not matter.

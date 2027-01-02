@@ -1,6 +1,6 @@
 {
   "name": "@kubohiroya/turbowarp-events",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "Send data with symbol events and manage concurrent receivers and subscriptions.",
   "author": {
     "name": "Hiroya Kubo",
@@ -72,7 +72,7 @@
     "release:archive": "node scripts/prepare-release.ts"
   },
   "dependencies": {
-    "@kubohiroya/turbowarp-runtime-adapter": "^0.7.2"
+    "@kubohiroya/turbowarp-runtime-adapter": "^0.8.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
